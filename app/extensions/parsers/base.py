@@ -13,8 +13,7 @@ class BaseFeed:
     worker_kind = WorkerKind.HTTP
 
     def __init__(self, feed: Feed, data: Mapping[str, object] | None = None) -> None:
-        # Empty dictionaries remain accepted while existing integration callers
-        # migrate to the feed-only constructor. There is no generic data channel.
+        # Existing integration callers pass {}.
         if data:
             raise ValueError("Parser data is no longer supported; use typed fields")
         self.feed = feed
