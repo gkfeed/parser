@@ -149,3 +149,18 @@ run the schema check using the production network, then run `make docker-update`
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.production.yml run --build --rm --no-deps dispatcher python -m app.run.check_schema_compatibility
 ```
+
+## Epic Games Store free games
+
+Use feed type `epic:freegames` with `https://store.epicgames.com/en-US/free-games`
+for a shared feed of current limited-time giveaways. The parser requests Epic's
+public promotions API directly every 15 minutes, with locale `en-US` and country
+`US`. Prices and availability are those returned for the US, in USD; they can
+differ in other regions. The feed does not configure a country per subscriber.
+
+Only active promotions with a zero purchase price and a positive original price
+are included. Upcoming promotions and permanently free products are excluded.
+This also excludes promotions for products that Epic reports with a zero original
+price. Items show the promotion start and end in UTC. They remain in the feed's
+history after expiry. A later giveaway of the same offer produces a new item.
+If Epic supplies no product slug, the link opens a store search for the title.
