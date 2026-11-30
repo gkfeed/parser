@@ -7,6 +7,7 @@ from app.extensions.parsers.base import BaseFeed
 
 from .anilibria import AnilibriaFeed
 from .author_today import AuthorTodayFeed
+from .gog import GogFreeFeed
 from .hltv import HltvFeed
 from .insolarance import InsolaranceFeed
 from .instagram import InstagramFeed
@@ -80,6 +81,7 @@ class Parser(Enum):
     SASFLIX = ParserConfig(ParserId.SASFLIX, SasflixFeed)
     PORNO365 = ParserConfig(ParserId.PORNO365, Porno365Feed)
     AUTHOR_TODAY = ParserConfig(ParserId.AUTHOR_TODAY, AuthorTodayFeed)
+    GOG_FREE = ParserConfig(ParserId.GOG_FREE, GogFreeFeed)
 
 
 # NOTE: inconsistent api
