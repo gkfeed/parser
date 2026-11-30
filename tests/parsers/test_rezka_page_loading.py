@@ -54,7 +54,7 @@ def rezka_server():
 
 
 def parser_for(url: str) -> RezkaFeed:
-    return RezkaFeed(Feed(id=1, title="Rezka", type="rezka", url=url), {})
+    return RezkaFeed(Feed(id=1, title="Rezka", type="rezka", url=url))
 
 
 async def test_rezka_recovers_and_caches_normal_card_without_episodes(rezka_server):

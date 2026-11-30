@@ -36,6 +36,6 @@ def test_pornhub_pornstar_feed_uses_profile_page():
         type="pornhub",
         url="https://de.pornhub.org/pornstar/aria-valencia",
     )
-    parser = PornHubFeed(feed, {})
+    parser = PornHubFeed(feed)
 
     assert parser._get_posts_url() == "https://de.pornhub.org/pornstar/aria-valencia"

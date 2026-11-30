@@ -2,19 +2,18 @@
 
 **What to build:** Remove parser infrastructure that exists only for tests and make parser tests exercise the same construction path used at runtime.
 
-**Blocked by:** 04: Encapsulate parser scheduling policy.
+**Status**
 
-**Status:** partial, compatible runtime transition implemented
+The worker and parser integration fixture use `create_parser(feed)`. Task 04
+owns the separate scheduling policy change. The dispatcher still reads the
+current cache intervals.
 
-The worker uses `create_parser(feed)` and typed `retry_at`. The dispatcher
-still reads the existing TTL attributes while task 04 is open.
+`make test` passes. `make lint` reports the same three `ty` diagnostics on
+existing `pytest.skip()` calls as `dev`.
 
-Final removal requires migrating `FakeDispatcher` and the existing test callers
-that pass `{}` to parser constructors.
-
-- [ ] Production code has one parser registry and construction path.
-- [ ] Parser constructors no longer accept or mutate an unconsumed generic data dictionary.
+- [x] Production code has one parser registry and construction path.
+- [x] Parser constructors no longer accept or mutate an unconsumed generic data dictionary.
 - [x] Cache and hashing configuration remains available through typed parser configuration or behavior.
-- [ ] Parser tests use the runtime parser path without a test-only production abstraction.
+- [x] Parser tests use the runtime parser path without a test-only production abstraction.
 - [x] Existing parser integration scenarios remain covered.
 - [ ] `make lint` and `make test` pass.

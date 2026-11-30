@@ -1,5 +1,4 @@
 from abc import abstractmethod
-from collections.abc import Mapping
 from datetime import datetime
 from typing import final
 
@@ -12,10 +11,7 @@ from app.serializers.feed import Feed, Item
 class BaseFeed:
     worker_kind = WorkerKind.HTTP
 
-    def __init__(self, feed: Feed, data: Mapping[str, object] | None = None) -> None:
-        # Existing integration callers pass {}.
-        if data:
-            raise ValueError("Parser data is no longer supported; use typed fields")
+    def __init__(self, feed: Feed) -> None:
         self.feed = feed
         self.retry_at: datetime | None = None
 

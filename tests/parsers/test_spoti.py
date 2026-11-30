@@ -62,7 +62,7 @@ def test_spoti_playlist_extracts_first_track_by_link():
         "html.parser",
     )
     parser = SpotifyPlaylistFeed(
-        Feed(id=1, title="Playlist", url="https://example.com", type="spoti"), {}
+        Feed(id=1, title="Playlist", url="https://example.com", type="spoti")
     )
 
     track = parser._get_first_track_element(soup)
@@ -76,7 +76,7 @@ def test_spoti_playlist_extracts_first_track_by_link():
 def test_spoti_playlist_requires_track_link():
     soup = BeautifulSoup('<a href="/artist/artist-id">Artist</a>', "html.parser")
     parser = SpotifyPlaylistFeed(
-        Feed(id=1, title="Playlist", url="https://example.com", type="spoti"), {}
+        Feed(id=1, title="Playlist", url="https://example.com", type="spoti")
     )
 
     with pytest.raises(ValueError, match="first track"):
