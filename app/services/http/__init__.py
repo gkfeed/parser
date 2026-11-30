@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from http import HTTPMethod
 
 import aiohttp
 from aiohttp.client_exceptions import ClientError
@@ -58,7 +59,7 @@ class HttpService:
     @asynccontextmanager
     async def _request(
         cls,
-        method: str,
+        method: HTTPMethod,
         url: str,
         *,
         headers: dict | None,
@@ -103,7 +104,7 @@ class HttpService:
         cls, url: str, headers: dict = headers, max_bytes: int | None = None
     ) -> HttpResponse:
         async with cls._request(
-            "GET", url, headers=headers, raise_for_status=False
+            HTTPMethod.GET, url, headers=headers, raise_for_status=False
         ) as response:
             content = await cls._read_content(response, max_bytes)
             return HttpResponse(
@@ -129,12 +130,14 @@ class HttpService:
 
     @classmethod
     async def post(cls, url: str, body: dict, headers: dict | None = headers) -> bytes:
-        async with cls._request("POST", url, headers=headers, data=body) as response:
+        async with cls._request(
+            HTTPMethod.POST, url, headers=headers, data=body
+        ) as response:
             return await response.read()
 
     @classmethod
     async def delete(cls, url: str, headers: dict = headers) -> bytes:
-        async with cls._request("DELETE", url, headers=headers) as response:
+        async with cls._request(HTTPMethod.DELETE, url, headers=headers) as response:
             return await response.read()
 
     @classmethod
@@ -146,7 +149,7 @@ class HttpService:
         content_type: str | None = "application/json",
         expected_status: int | None = None,
     ) -> dict:
-        async with cls._request("GET", url, headers=headers) as response:
+        async with cls._request(HTTPMethod.GET, url, headers=headers) as response:
             if expected_status is not None and response.status != expected_status:
                 raise HttpRequestError(
                     f"Unexpected HTTP status {response.status}", status=response.status
@@ -157,12 +160,14 @@ class HttpService:
     async def post_json(
         cls, url: str, json: dict, headers: dict | None = headers
     ) -> dict:
-        async with cls._request("POST", url, headers=headers, json=json) as response:
+        async with cls._request(
+            HTTPMethod.POST, url, headers=headers, json=json
+        ) as response:
             return await response.json()
 
     @classmethod
     async def get_status(cls, url: str, headers: dict | None = headers) -> int:
         async with cls._request(
-            "GET", url, headers=headers, raise_for_status=False
+            HTTPMethod.GET, url, headers=headers, raise_for_status=False
         ) as response:
             return response.status
