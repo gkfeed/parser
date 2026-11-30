@@ -2,12 +2,13 @@ import pytest
 import requests
 from bs4 import BeautifulSoup, Tag
 
+from app.core.parser_id import ParserId
 from app.parsers.ranobeme import RanobeMeFeed
 
 from . import fetch_items  # noqa
 
 RANOBEME_FEED_DATA = {
-    "type": "ranobeme",
+    "type": ParserId.RANOBE_ME,
     "parser": RanobeMeFeed,
     "url": "https://ranobe.me/ranobe24",
 }
@@ -32,7 +33,7 @@ def get_ranobeme_feed_data():
         )
         if chapter_response.ok and chapter_response.content:
             return {
-                "type": "ranobeme",
+                "type": ParserId.RANOBE_ME,
                 "parser": RanobeMeFeed,
                 "url": "https://ranobe.me" + title_href,
             }
