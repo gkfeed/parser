@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from app.core.parser_id import ParserId
+from app.serializers.steam import SteamWishlistObservation
 
 
 class Feed(BaseModel):
@@ -33,3 +34,4 @@ class FeedFailure(BaseModel):
 class FeedResult(BaseModel):
     items: list[Item]
     retry_at: AwareDatetime | None = None
+    steam_wishlist: SteamWishlistObservation | None = None

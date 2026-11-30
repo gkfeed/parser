@@ -26,6 +26,7 @@ from .sasflix import SasflixFeed
 from .shiki import ShikiFeed
 from .shiki_ongoing import ShikiOngoingFeed
 from .spoti import SpotifyFeed, SpotifyPlaylistFeed
+from .steam_wishlist import SteamWishlistFeed
 from .stories import InstagramStoriesFeed
 from .tiktok import TikTokFeed
 from .twitch import TwitchFeed
@@ -80,6 +81,7 @@ class Parser(Enum):
     SASFLIX = ParserConfig(ParserId.SASFLIX, SasflixFeed)
     PORNO365 = ParserConfig(ParserId.PORNO365, Porno365Feed)
     AUTHOR_TODAY = ParserConfig(ParserId.AUTHOR_TODAY, AuthorTodayFeed)
+    STEAM_WISHLIST = ParserConfig(ParserId.STEAM_WISHLIST, SteamWishlistFeed)
 
 
 # NOTE: inconsistent api

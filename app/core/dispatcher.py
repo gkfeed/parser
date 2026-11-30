@@ -17,6 +17,7 @@ from app.services.broker import (
     BrokerNoWorker,
     BrokerService,
 )
+from app.services.repositories.steam_wishlist import SteamWishlistRepository
 
 logger = structlog.get_logger(__name__)
 
@@ -50,6 +51,7 @@ class Dispatcher:
         parsers: Mapping[ParserId, type[BaseFeed]]
         | Mapping[str, type[BaseFeed]] = PARSERS,
         broker_wait_timeout: int = 300,
+        steam_wishlist_repository: SteamWishlistRepository | None = None,
     ):
         self.broker = broker
         self.feed_parser_repository = feed_parser_repository
@@ -59,6 +61,7 @@ class Dispatcher:
             ParserId(parser_id): parser for parser_id, parser in parsers.items()
         }
         self.broker_wait_timeout = broker_wait_timeout
+        self.steam_wishlist_repository = steam_wishlist_repository
         self._failure_counts: dict[int, int] = {}
 
     async def dispatch(self):
@@ -79,6 +82,8 @@ class Dispatcher:
 
         try:
             result = await self._request_items_from_broker(feed)
+            if feed.type == ParserId.STEAM_WISHLIST and result.steam_wishlist is None:
+                raise ValueError("Steam wishlist worker did not return a snapshot")
         except BrokerNoWorker as exc:
             next_retry = datetime.now(UTC) + timedelta(minutes=1)
             await self.feed_parser_repository.upsert(feed.id, next_retry)
@@ -113,6 +118,17 @@ class Dispatcher:
 
         items = result.items
         received = len(items)
+        if feed.type == ParserId.STEAM_WISHLIST and result.steam_wishlist is not None:
+            if self.steam_wishlist_repository is None:
+                raise RuntimeError("Steam wishlist repository is not configured")
+            saved = await self.steam_wishlist_repository.record(
+                feed, result.steam_wishlist
+            )
+            logger.info(
+                "steam_wishlist_observed",
+                games=len(result.steam_wishlist.offers),
+                items=saved,
+            )
 
         if items:
             delta = getattr(

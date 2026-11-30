@@ -18,7 +18,7 @@ starting the parser:
 ```
 
 This read-only check queries `public.schema_migrations` for the parser's minimum
-migration ID, currently `20260904184133`, or a later ID. It accepts later
+migration ID, currently `20261130104252`, or a later ID. It accepts later
 compatible migrations and exits with status 1 if the registry is missing,
 unreadable, or too old. It never applies migrations or repairs the schema.
 Use a database identity with the `gkfeed_parser` role provisioned by infra.
@@ -38,6 +38,18 @@ Invalid values stop the application during startup rather than silently falling
 back to a different logging configuration.
 
 ## Worker Parser Configuration
+
+Use feed type `steam:wishlist` with a public Steam profile URL such as
+`https://steamcommunity.com/profiles/76561197972494985/`. Create the feed
+through the API with an explicit `title`, `type`, and `url`. Append `?cc=DE`
+to use the German store. The default store country is `US`. Steam's
+**Game details** privacy setting must allow public access to the wishlist.
+
+The HTTP worker checks the wishlist and its prices every three hours. Any
+discount qualifies. The first check groups existing deals into one feed item.
+Later checks report new discounts and price drops where the discount increased
+by at least ten percentage points since the last alert. Removed games stop
+being tracked. An unavailable list keeps the last successful observation.
 
 Worker parser types are configured in `app/configs/workers.py`.
 
