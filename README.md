@@ -149,20 +149,3 @@ run the schema check using the production network, then run `make docker-update`
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.production.yml run --build --rm --no-deps dispatcher python -m app.run.check_schema_compatibility
 ```
-
-## GOG free games
-
-Use feed type `gog:free` with URL `https://www.gog.com/en/` for a shared
-feed of games and packs currently free in GOG's US catalogue. It selects products
-with a positive regular price and a zero current price; permanently free games,
-DLC, and unreleased products are excluded. Availability may differ by region.
-The catalogue can return an empty list between promotions. It does not cover
-claim-only giveaways that are not priced at zero in the catalogue.
-
-The parser reads the promotion end time from the product page when available and
-otherwise reports it as unknown. It does not infer a deadline. The product ID and
-end time identify a giveaway, allowing a later promotion with a different end time
-to appear again. If GOG does not provide an end time, repeat giveaways for that
-product cannot be distinguished. GOG's catalogue and product page are unofficial
-interfaces and can change; malformed responses and request failures fail the
-poll rather than being treated as an empty feed.
