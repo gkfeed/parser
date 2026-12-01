@@ -9,6 +9,13 @@ from app.services.soundcloud import SoundCloudClient
 
 class SoundCloudFeed(ItemsHashExtension, HttpParserExtension):
     @override
+    def _validate_html(self, url: str, html: bytes) -> None:
+        if url.startswith(f"{SoundCloudClient.api_base_url}/"):
+            SoundCloudClient.parse_tracks(html)
+            return
+        SoundCloudClient.parse_profile(html)
+
+    @override
     async def _parse_items(self) -> list[Item]:
         tracks = await SoundCloudClient(self.get_html).get_tracks(self.feed.url)
         return [
