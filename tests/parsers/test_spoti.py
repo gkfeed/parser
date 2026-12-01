@@ -17,6 +17,14 @@ SPOTIFY_FEED_DATA = [
         "parser": SpotifyFeed,
         "url": "https://open.spotify.com/artist/0ChMIwzbYxHbebgoPeETfV",
     },
+    {
+        "type": "spoti",
+        "parser": SpotifyFeed,
+        "url": (
+            "https://open.spotify.com/artist/0ChMIwzbYxHbebgoPeETfV"
+            "?si=parser_share_link"
+        ),
+    },
 ]
 
 SPOTIFY_PLAYLIST_FEED_DATA = [
