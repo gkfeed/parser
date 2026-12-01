@@ -10,7 +10,7 @@ from structlog.contextvars import bound_contextvars
 from app.core.parser_id import ParserId
 from app.extensions.parsers.base import BaseFeed
 from app.models.feed_parser import FeedParser
-from app.parsers import PARSERS
+from app.parsers import PARSERS, ParserConfig
 from app.serializers.feed import Feed, FeedResult, Item
 from app.services.broker import (
     BrokerFeedUnavailable,
@@ -23,7 +23,7 @@ logger = structlog.get_logger(__name__)
 
 
 class FeedParserRepositoryProtocol(Protocol):
-    async def upsert(self, feed_id: int, valid_for: datetime) -> FeedParser: ...
+    async def upsert(self, feed_id: int, next_run_at: datetime) -> FeedParser: ...
 
 
 class FeedRepositoryProtocol(Protocol):
@@ -82,8 +82,6 @@ class Dispatcher:
 
         try:
             result = await self._request_items_from_broker(feed)
-            if feed.type == ParserId.STEAM_WISHLIST and result.steam_wishlist is None:
-                raise ValueError("Steam wishlist worker did not return a snapshot")
         except BrokerNoWorker as exc:
             next_retry = datetime.now(UTC) + timedelta(minutes=1)
             await self.feed_parser_repository.upsert(feed.id, next_retry)
@@ -118,37 +116,32 @@ class Dispatcher:
 
         items = result.items
         received = len(items)
-        if feed.type == ParserId.STEAM_WISHLIST and result.steam_wishlist is not None:
+        policy = ParserConfig(feed.type, parser_cls).scheduling_policy
+        delta = policy.delay_for_result(has_items=bool(items))
+
+        if snapshot := result.steam_wishlist:
             if self.steam_wishlist_repository is None:
                 raise RuntimeError("Steam wishlist repository is not configured")
-            saved = await self.steam_wishlist_repository.record(
-                feed, result.steam_wishlist
-            )
+            saved = await self.steam_wishlist_repository.record(feed, snapshot)
             logger.info(
                 "steam_wishlist_observed",
-                games=len(result.steam_wishlist.offers),
+                games=len(snapshot.offers),
                 items=saved,
             )
-
-        if items:
-            delta = getattr(
-                parser_cls, "_cache_storage_time_if_success", timedelta(days=1)
-            )
+        elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
-        else:
-            delta = getattr(parser_cls, "_cache_storage_time", timedelta(hours=1))
 
         now = datetime.now(UTC)
         if result.retry_at is None:
-            new_valid_for = now + delta
+            next_run_at = now + delta
         else:
-            new_valid_for = max(result.retry_at, now + timedelta(seconds=1))
+            next_run_at = max(result.retry_at, now + timedelta(seconds=1))
             logger.info(
                 "feed_retry_scheduled",
                 reason="parser_requested_retry",
-                next_retry=new_valid_for.isoformat(),
+                next_retry=next_run_at.isoformat(),
             )
-        await self.feed_parser_repository.upsert(feed.id, new_valid_for)
+        await self.feed_parser_repository.upsert(feed.id, next_run_at)
         self._failure_counts.pop(feed.id, None)
         logger.info("feed_items_received", received=received, returned=len(items))
 
@@ -175,4 +168,8 @@ class Dispatcher:
             task_key=f"feed:{feed.id}",
         )
 
-        return FeedResult.model_validate_json(items_json)
+        result = FeedResult.model_validate_json(items_json)
+        expects_snapshot = feed.type == ParserId.STEAM_WISHLIST
+        if expects_snapshot != (result.steam_wishlist is not None):
+            raise ValueError("Broker result does not match the feed type")
+        return result
