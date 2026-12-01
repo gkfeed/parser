@@ -149,14 +149,3 @@ run the schema check using the production network, then run `make docker-update`
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.production.yml run --build --rm --no-deps dispatcher python -m app.run.check_schema_compatibility
 ```
-
-### Dzen video feeds
-
-The `dzen` parser accepts public channel links by name or `/id/<publisher_id>`
-on `dzen.ru`, `m.dzen.ru`, and `zen.yandex.ru`. It polls the newest page of
-both long videos and shorts, and uses the publication link as item identity.
-The channel API currently returns up to 20 videos per type on the first page.
-If more arrive between polls, older items can be missed. Video descriptions
-require an additional page request per item. Dzen's interfaces are undocumented
-and can change or restrict anonymous access. Adding a parser here does not by
-itself add a channel-selection interface to other gkfeed services.
