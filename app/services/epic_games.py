@@ -1,7 +1,7 @@
 from datetime import datetime
 from urllib.parse import quote, urlencode
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AliasPath, AwareDatetime, BaseModel, Field
 
 
 class Discount(BaseModel):
@@ -28,13 +28,8 @@ class Price(BaseModel):
     discountPrice: int
 
 
-class OfferPrice(BaseModel):
-    totalPrice: Price
-
-
 class Mapping(BaseModel):
     pageSlug: str | None = None
-    pageType: str | None = None
 
 
 class CatalogNamespace(BaseModel):
@@ -50,17 +45,30 @@ class Offer(BaseModel):
     namespace: str = Field(min_length=1)
     title: str = Field(min_length=1)
     promotions: Promotions | None
-    price: OfferPrice
+    price: Price = Field(validation_alias=AliasPath("price", "totalPrice"))
     catalogNs: CatalogNamespace | None = None
     offerMappings: list[Mapping] | None = None
     productSlug: str | None = None
     urlSlug: str | None = None
-    categories: list[Category] = []
+    categories: list[Category] = Field(default_factory=list)
+
+    def current_promotions(self, now: datetime) -> list[Promotion]:
+        if self.promotions is None:
+            return []
+        if self.price.originalPrice <= 0 or self.price.discountPrice != 0:
+            return []
+        return [
+            promotion
+            for group in self.promotions.promotionalOffers
+            for promotion in group.promotionalOffers
+            if promotion.discountSetting.discountType == "PERCENTAGE"
+            and promotion.discountSetting.discountPercentage == 0
+            and promotion.startDate <= now < promotion.endDate
+        ]
 
     def store_url(self) -> str:
-        mappings = (self.offerMappings or []) + (
-            self.catalogNs.mappings or [] if self.catalogNs else []
-        )
+        catalog_mappings = self.catalogNs.mappings if self.catalogNs else None
+        mappings = (self.offerMappings or []) + (catalog_mappings or [])
         slug = next((m.pageSlug for m in mappings if m.pageSlug), None)
         slug = slug or self.productSlug or self.urlSlug
         if not slug:
@@ -72,20 +80,10 @@ class Offer(BaseModel):
         return f"https://store.epicgames.com/en-US/{section}/{quote(slug, safe='/')}"
 
 
-class SearchStore(BaseModel):
-    elements: list[Offer]
-
-
-class Catalog(BaseModel):
-    searchStore: SearchStore
-
-
-class Data(BaseModel):
-    Catalog: Catalog
-
-
-class Response(BaseModel):
-    data: Data
+class PromotionsResponse(BaseModel):
+    offers: list[Offer] = Field(
+        validation_alias=AliasPath("data", "Catalog", "searchStore", "elements")
+    )
 
 
 class EpicGamesClient:
@@ -96,22 +94,4 @@ class EpicGamesClient:
 
     @staticmethod
     def parse(response: bytes) -> list[Offer]:
-        return Response.model_validate_json(response).data.Catalog.searchStore.elements
-
-    @staticmethod
-    def current_promotions(offer: Offer, now: datetime) -> list[Promotion]:
-        if offer.promotions is None:
-            return []
-        if (
-            offer.price.totalPrice.originalPrice <= 0
-            or offer.price.totalPrice.discountPrice != 0
-        ):
-            return []
-        return [
-            promotion
-            for group in offer.promotions.promotionalOffers
-            for promotion in group.promotionalOffers
-            if promotion.discountSetting.discountType == "PERCENTAGE"
-            and promotion.discountSetting.discountPercentage == 0
-            and promotion.startDate <= now < promotion.endDate
-        ]
+        return PromotionsResponse.model_validate_json(response).offers
