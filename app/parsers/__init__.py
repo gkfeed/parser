@@ -23,6 +23,7 @@ from .ranobeme import RanobeMeFeed
 from .reddit import RedditFeed
 from .rezka import RezkaCollectionFeed, RezkaFeed
 from .rtl import RTLSeriesFeed
+from .rutube import RutubeFeed
 from .sasflix import SasflixFeed
 from .shiki import ShikiFeed
 from .shiki_ongoing import ShikiOngoingFeed
@@ -76,6 +77,7 @@ class Parser(Enum):
     REDDIT = ParserConfig(ParserId.REDDIT, RedditFeed)
     VK = ParserConfig(ParserId.VK, VkFeed)
     VKVIDEO = ParserConfig(ParserId.VKVIDEO, VkVideoFeed)
+    RUTUBE = ParserConfig(ParserId.RUTUBE, RutubeFeed)
     YT = ParserConfig(ParserId.YT, YoutubeFeed)
     RANOBE_ME = ParserConfig(ParserId.RANOBE_ME, RanobeMeFeed)
     SPOTI = ParserConfig(ParserId.SPOTI, SpotifyFeed)

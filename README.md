@@ -149,3 +149,15 @@ run the schema check using the production network, then run `make docker-update`
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.production.yml run --build --rm --no-deps dispatcher python -m app.run.check_schema_compatibility
 ```
+
+## RuTube channels
+
+The `rutube` feed type accepts public channel URLs in the forms
+`https://rutube.ru/channel/639184/`, `/channel/639184/videos/`,
+`/video/person/639184/`, and `/u/rutube/` or `/u/rutube/videos/`.
+Query strings are ignored. The feed reads the first page of the RuTube channel
+API, currently up to 20 recent videos including short videos. It cannot catch
+up beyond that page if more videos appear between polling runs. Video links and
+hashes use the video ID, so changes to titles or descriptions do not create new
+items. Missing dates use the project's fixed fallback date. RuTube can restrict
+access or change its public API and channel page format.
