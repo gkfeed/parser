@@ -13,9 +13,15 @@ class RutubeClient:
         self.url = url
 
     async def videos(self) -> list[dict]:
-        channel_id = await self._channel_id()
-        url = f"https://rutube.ru/api/video/person/{channel_id}/?page=1&per_page=20"
-        data = json.loads(await self._get(url))
+        try:
+            channel_id = await self._channel_id()
+            url = f"https://rutube.ru/api/video/person/{channel_id}/?page=1&per_page=20"
+            data = await HttpService.get_json(
+                url, content_type=None, expected_status=200
+            )
+        except HttpRequestError as error:
+            raise FeedUnavailable(self.url, "rutube_request_failed") from error
+
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise TypeError("Invalid RuTube video listing")
         if not isinstance(data.get("has_next"), bool):
@@ -38,9 +44,8 @@ class RutubeClient:
         match = re.fullmatch(r"u/([\w-]+)(?:/videos)?", path, re.ASCII)
         if not match:
             raise ValueError("Unsupported RuTube channel URL")
-        page = (await self._get(f"https://rutube.ru/u/{match.group(1)}/")).decode(
-            "utf-8"
-        )
+        html = await HttpService.get(f"https://rutube.ru/u/{match.group(1)}/")
+        page = html.decode("utf-8")
         state_match = re.search(r"window\.reduxState\s*=\s*", page)
         if not state_match:
             raise ValueError("RuTube channel page has no state")
@@ -58,9 +63,3 @@ class RutubeClient:
             ):
                 return str(channel_id)
         raise ValueError("RuTube channel page has no channel ID")
-
-    async def _get(self, url: str) -> bytes:
-        try:
-            return await HttpService.get(url)
-        except HttpRequestError as error:
-            raise FeedUnavailable(self.url, "rutube_request_failed") from error
