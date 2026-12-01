@@ -12,8 +12,8 @@ from app.services.hash import HashService
 
 
 class EpicFreeGamesFeed(ItemsHashExtension, HttpParserExtension, CacheFeedExtension):
-    _cache_storage_time = timedelta(minutes=15)
-    _cache_storage_time_if_success = timedelta(minutes=15)
+    _cache_storage_time = timedelta(hours=12)
+    _cache_storage_time_if_success = timedelta(hours=12)
 
     @override
     def _validate_html(self, url: str, html: bytes) -> None:
