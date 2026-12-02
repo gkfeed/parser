@@ -15,6 +15,7 @@ from app.utils.logging import url_log_fields
 logger = structlog.get_logger(__name__)
 ContentSource = Literal["description", "encoded", "enclosure"]
 CONTENT_ENCODED = "{http://purl.org/rss/1.0/modules/content/}encoded"
+ATOM = "{http://www.w3.org/2005/Atom}"
 
 
 class RSSParseError(ValueError):
@@ -104,6 +105,34 @@ def _parse_item(
     return item
 
 
+def _parse_atom_item(element: ElementTree.Element, index: int) -> dict[str, str]:
+    link = next(
+        (
+            child.get("href", "")
+            for child in element.findall(f"{ATOM}link")
+            if child.get("rel", "alternate") == "alternate" and child.get("href")
+        ),
+        "",
+    )
+    item = {
+        "title": _text(element, f"{ATOM}title"),
+        "link": link,
+        "description": _text(element, f"{ATOM}content")
+        or _text(element, f"{ATOM}summary"),
+        "pub_date": _text(element, f"{ATOM}published")
+        or _text(element, f"{ATOM}updated"),
+        "guid": _text(element, f"{ATOM}id"),
+    }
+    for field in ("title", "link", "pub_date", "guid"):
+        if not item[field].strip():
+            raise ValueError(f"Atom entry {index}: missing or empty {field}")
+    try:
+        parse_datetime(item["pub_date"])
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f"Atom entry {index}: invalid date: {exc}") from exc
+    return item
+
+
 class RSSParser:
     @staticmethod
     async def fetch_bytes(url: str, headers: dict[str, str] | None = None) -> bytes:
@@ -137,10 +166,10 @@ class RSSParser:
         ]
 
     @staticmethod
-    async def parse_feed(url: str) -> list[dict[str, str]]:
+    async def parse_feed(url: str, *, atom: bool = False) -> list[dict[str, str]]:
         content = await RSSParser.fetch_bytes(url)
         try:
-            return RSSParser.parse_bytes(content)
+            return RSSParser.parse_bytes(content, atom=atom)
         except RSSParseError as exc:
             safe_url = url_log_fields(url)
             logger.warning(
@@ -165,6 +194,7 @@ class RSSParser:
             "enclosure",
         ),
         default_title: str = "",
+        atom: bool = False,
     ) -> list[dict[str, str]]:
         """Parse RSS without fetching it; content priorities belong to the caller.
 
@@ -191,6 +221,11 @@ class RSSParser:
 
         if builder.is_html:
             raise RSSParseError("rss_html_response")
+        if atom and root.tag == f"{ATOM}feed":
+            return [
+                _parse_atom_item(element, index)
+                for index, element in enumerate(root.findall(f"{ATOM}entry"), start=1)
+            ]
         channels = root.findall("channel")
         if root.tag != "rss" or len(channels) != 1:
             raise RSSParseError("rss_invalid_document")

@@ -1,6 +1,9 @@
 # parser
 gkfeed parser
 
+For GitHub releases, use the `github` feed type with a repository URL such as
+`https://github.com/yt-dlp/yt-dlp`. The parser fetches its releases automatically.
+
 ## Setup
 
 ### Database schema
