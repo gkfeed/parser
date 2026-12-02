@@ -1,5 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+from fakeredis import FakeAsyncRedis
+
 from app.core.parser_id import ParserId
 from app.serializers.feed import Feed
 from app.serializers.steam import SteamOffer, SteamPrice, SteamWishlistObservation
@@ -20,8 +23,14 @@ def _offer(name: str, discount: int) -> SteamOffer:
     )
 
 
+@pytest.fixture
+async def repository(session_factory):
+    async with FakeAsyncRedis() as redis:
+        yield SteamWishlistRepository(session_factory, redis)
+
+
 async def test_wishlist_discount_lifecycle(
-    session_factory, feed_repository, items_repository
+    repository, feed_repository, items_repository
 ):
     feed = await feed_repository.create(
         Feed(
@@ -31,7 +40,6 @@ async def test_wishlist_discount_lifecycle(
             type=ParserId.STEAM_WISHLIST,
         )
     )
-    repository = SteamWishlistRepository(session_factory)
     start = datetime(2026, 11, 30, tzinfo=UTC)
 
     async def poll(index: int, offers: dict[int, SteamOffer | None]) -> int:

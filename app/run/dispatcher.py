@@ -1,9 +1,10 @@
 import asyncio
 
 import structlog
+from redis.asyncio import Redis
 
 from app.configs.db import engine, session_factory
-from app.configs.env import BROKER_URL
+from app.configs.env import BROKER_URL, REDIS_HOST
 from app.core.dispatcher import Dispatcher
 from app.services.broker import BrokerService
 from app.services.http import HttpService
@@ -37,15 +38,20 @@ async def _dispatch_cycles(dispatcher: Dispatcher) -> None:
 
 async def dispatch_broker() -> None:
     configure_logging()
-    dispatcher = Dispatcher(
-        broker=BrokerService(BROKER_URL),
-        feed_parser_repository=FeedParserRepository(session_factory),
-        feed_repository=FeedRepository(session_factory),
-        items_repository=ItemsRepository(session_factory),
-        steam_wishlist_repository=SteamWishlistRepository(session_factory),
-    )
     try:
-        async with HttpService.connection_pool():
+        async with (
+            Redis(host=REDIS_HOST, socket_timeout=5, socket_connect_timeout=5) as redis,
+            HttpService.connection_pool(),
+        ):
+            dispatcher = Dispatcher(
+                broker=BrokerService(BROKER_URL),
+                feed_parser_repository=FeedParserRepository(session_factory),
+                feed_repository=FeedRepository(session_factory),
+                items_repository=ItemsRepository(session_factory),
+                steam_wishlist_repository=SteamWishlistRepository(
+                    session_factory, redis
+                ),
+            )
             await _dispatch_cycles(dispatcher)
     finally:
         await engine.dispose()

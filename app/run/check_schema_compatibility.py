@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.configs.db import engine
 
-PARSER_MINIMUM_MIGRATION_ID = "20261130104252"
+PARSER_MINIMUM_MIGRATION_ID = "20260904184133"
 
 
 class SchemaCompatibilityError(RuntimeError):
