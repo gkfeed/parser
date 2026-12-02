@@ -8,6 +8,8 @@ services:
       - default
       - gkfeed-db
   worker_http:
+    environment:
+      WORKER_HTTP_SKIP_INSTAGRAM: "1"
     networks:
       - default
       - gkfeed-db
