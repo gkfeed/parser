@@ -89,9 +89,18 @@ async def _submit_result(
 ) -> None:
     original_items = items
     rejected_size: int | None = None
-    result = FeedResult(items=items, retry_at=parser.data.get("retry_at"))
+    result = FeedResult(
+        items=items,
+        retry_at=parser.data.get("retry_at"),
+        youtube_search_started_at=parser.data.get("youtube_search_started_at"),
+    )
+    exclude = (
+        {"youtube_search_started_at"}
+        if result.youtube_search_started_at is None
+        else None
+    )
     for attempt in range(_MAX_RESULT_RESIZE_ATTEMPTS + 1):
-        items_json = result.model_dump_json()
+        items_json = result.model_dump_json(exclude=exclude)
         if rejected_size is not None and len(items_json) >= rejected_size:
             raise BrokerResultTooLarge("Result cannot be reduced further")
         try:
