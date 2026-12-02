@@ -9,6 +9,7 @@ from app.extensions.parsers.base import BaseFeed
 from .anilibria import AnilibriaFeed
 from .author_today import AuthorTodayFeed
 from .boosty import BoostyFeed
+from .dzen import DzenFeed
 from .hltv import HltvFeed
 from .insolarance import InsolaranceFeed
 from .instagram import InstagramFeed
@@ -77,6 +78,7 @@ class Parser(Enum):
     REDDIT = ParserConfig(ParserId.REDDIT, RedditFeed)
     VK = ParserConfig(ParserId.VK, VkFeed)
     VKVIDEO = ParserConfig(ParserId.VKVIDEO, VkVideoFeed)
+    DZEN = ParserConfig(ParserId.DZEN, DzenFeed)
     YT = ParserConfig(ParserId.YT, YoutubeFeed)
     RANOBE_ME = ParserConfig(ParserId.RANOBE_ME, RanobeMeFeed)
     SPOTI = ParserConfig(ParserId.SPOTI, SpotifyFeed)

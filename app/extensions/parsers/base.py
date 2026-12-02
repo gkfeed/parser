@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import ClassVar, final
 
 from structlog.contextvars import bound_contextvars
@@ -13,9 +13,9 @@ class BaseFeed:
     empty_result_delay: ClassVar[timedelta] = timedelta(hours=1)
     success_result_delay: ClassVar[timedelta] = timedelta(days=1)
 
-    def __init__(self, feed: Feed, data: dict) -> None:
+    def __init__(self, feed: Feed) -> None:
         self.feed = feed
-        self.data = data
+        self.retry_at: datetime | None = None
 
     @property
     @final
