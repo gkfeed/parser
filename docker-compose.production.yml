@@ -8,8 +8,8 @@ services:
       - default
       - gkfeed-db
   worker_http:
-    environment:
-      WORKER_HTTP_SKIP_INSTAGRAM: "1"
+    volumes:
+      - ./docker/worker/production_exclusions.py:/app/configs/worker_exclusions.py:ro
     networks:
       - default
       - gkfeed-db
