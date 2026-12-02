@@ -6,6 +6,7 @@ class ParserId(StrEnum):
 
     WEB = "web"
     GITHUB = "github"
+    TELEGRAM = "telegram"
     TIKTOK = "tiktok"
     KINOGO = "kinogo"
     TWITCH = "twitch"
