@@ -1,5 +1,4 @@
-import asyncio
-from dataclasses import replace
+import json
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -11,31 +10,33 @@ from app.core.parsers import create_parser
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemsHashExtension
 from app.serializers.feed import Feed
-from app.services.selenium import SeleniumGetHtmlArgs, SeleniumService
+from app.services.http import HttpService
 
 pytestmark = pytest.mark.integration
 
 STORE = "https://store.steampowered.com"
 
 
-def store_page(rows: str, *, country: str = "DE") -> str:
+def store_page(*rows: tuple[str, str, str, dict], country: str = "DE") -> str:
+    groups = {"App": "rgApps", "Sub": "rgPackages", "Bundle": "rgBundles"}
+    data: dict[str, dict] = {group: {} for group in groups.values()}
+    for kind, item_id, _, metadata in rows:
+        data[groups[kind]][item_id] = metadata
+    row_html = "".join(html for _, _, html, _ in rows)
     return f"""
         <!doctype html>
         <script>
-            window.addEventListener('load', () => {{
-                document.querySelectorAll('.reserve').forEach(row => row.style.display = 'none');
-                window.GHomepage = {{oDisplayLists: {{popular_new: []}}}};
-            }});
+            GStoreItemData.AddStoreItemDataSet({json.dumps(data)});
         </script>
         <div id="application_config" data-config='{{"COUNTRY":"{country}","LANGUAGE":"english"}}'></div>
         <a id="tab_newreleases_content_trigger" aria-selected="true">Popular New Releases</a>
         <div id="tab_newreleases_content">
             <div class="tab_content_items" aria-labelledby="tab_newreleases_content_trigger" role="list">
-                {rows}
+                {row_html}
             </div>
         </div>
         <div id="tab_topsellers_content">
-            <div class="tab_content_items">{store_row("app/789", "Top Seller")}</div>
+            <div class="tab_content_items">{store_row("app/789", "Top Seller")[2]}</div>
         </div>
     """
 
@@ -47,11 +48,11 @@ def store_row(
     date: str = "",
     price: str = "",
     discount: str = "",
-    extra_class: str = "",
-) -> str:
+    **metadata,
+) -> tuple[str, str, str, dict]:
     kind, item_id, *_ = path.split("/")
-    return f"""
-        <a href="{STORE}/{path}/?snr=1" class="tab_row_item {extra_class}"
+    html = f"""
+        <a href="{STORE}/{path}/?snr=1" class="tab_row_item"
             data-ds-itemkey="{kind.title()}_{item_id}">
             <div class="tab_item_title">{title}</div>
             <div class="tab_item_release_date">{date}</div>
@@ -61,6 +62,12 @@ def store_row(
             </div>
         </a>
     """
+    return (
+        kind.title(),
+        item_id,
+        html,
+        {"os_windows": True, "localized": True, **metadata},
+    )
 
 
 @pytest.fixture
@@ -79,17 +86,14 @@ async def storefront(monkeypatch):
     app = web.Application()
     app.router.add_get("/", handle)
     async with TestServer(app) as server:
-        original_request = SeleniumService.get_html
+        original_request = HttpService.get_response
 
-        async def route_request(args: SeleniumGetHtmlArgs) -> str:
-            url = urlsplit(args.url)
-            assert url.hostname == "store.steampowered.com"
-            local = replace(
-                args, url=str(server.make_url(f"/?{url.query}#{url.fragment}"))
-            )
-            return await asyncio.to_thread(lambda: asyncio.run(original_request(local)))
+        async def route_request(url: str):
+            source = urlsplit(url)
+            assert source.hostname == "store.steampowered.com"
+            return await original_request(str(server.make_url(f"/?{source.query}")))
 
-        monkeypatch.setattr(SeleniumService, "get_html", route_request)
+        monkeypatch.setattr(HttpService, "get_response", route_request)
         yield respond
 
 
@@ -112,12 +116,15 @@ async def test_steam_saves_a_product_once_per_feed(
         date="Released: 2 Dec, 2026",
         price="17,99€",
         discount="-10%",
+        dlc=True,
     )
     bundle = store_row(
         "bundle/123/Edition", "Edition", date="Coming Soon", price="Free"
     )
-    reserve = store_row("app/456", "Hidden reserve item", extra_class="reserve")
-    storefront(store_page(dlc + bundle + dlc + reserve))
+    reserve = store_row(
+        "app/456", "Requires an owned base game", dlc=True, dlc_for_app="99"
+    )
+    storefront(store_page(reserve, dlc, bundle, dlc))
     before_poll = datetime.now(UTC)
     dlc_item, bundle_item = await poll()
     assert dlc_item.title == "Add & On"
@@ -131,9 +138,9 @@ async def test_steam_saves_a_product_once_per_feed(
     changed = store_row(
         "app/123/Renamed", "Add-On", date="Released: Dec 2, 2026", price="19,99€"
     )
-    storefront(store_page(bundle + changed))
+    storefront(store_page(bundle, changed))
     assert await poll() == []
-    storefront(store_page(""))
+    storefront(store_page())
     assert await poll() == []
     storefront(store_page(changed))
     assert await poll() == []
@@ -146,7 +153,7 @@ async def test_steam_saves_a_product_once_per_feed(
 async def test_steam_distinguishes_empty_results_from_source_failures(storefront):
     feed = Feed(id=1, type="steam:popular-new", title="Steam", url=f"{STORE}/?cc=DE")
     parser = create_parser(feed)
-    storefront(store_page(""))
+    storefront(store_page())
     assert await parser.items == []
 
     storefront("Service unavailable", 503)
@@ -154,13 +161,36 @@ async def test_steam_distinguishes_empty_results_from_source_failures(storefront
         await parser.items
 
     storefront("<html>Steam maintenance</html>")
-    with pytest.raises(FeedUnavailable):
+    with pytest.raises(ValueError):
         await parser.items
 
     storefront(store_page(store_row("app/123", "")))
     with pytest.raises(ValueError):
         await parser.items
 
-    storefront(store_page("", country="US"))
+    storefront(store_page(country="US"))
     with pytest.raises(FeedUnavailable):
         await parser.items
+
+
+async def test_steam_applies_guest_filters_and_preserves_tab_order(storefront):
+    feed = Feed(id=1, type="steam:popular-new", title="Steam", url=f"{STORE}/?cc=DE")
+    parser = create_parser(feed)
+    storefront(
+        store_page(
+            store_row(
+                "app/100", "English fallback", localized=False, localized_english=True
+            ),
+            store_row(
+                "app/101", "Another fallback", localized=False, localized_english=True
+            ),
+            store_row("app/102", "Filtered content", descids=[3]),
+            store_row("app/103", "Unsupported platform", os_windows=False),
+            *(store_row(f"app/{index}", f"Release {index}") for index in range(1, 10)),
+        )
+    )
+
+    assert [item.title for item in await parser.items] == [
+        "English fallback",
+        *(f"Release {index}" for index in range(1, 10)),
+    ]

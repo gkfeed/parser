@@ -73,9 +73,10 @@ ignored_parser_types = {Parser.YT, Parser.REZKA_COLLECTION}
 
 Use the feed type `steam:popular-new` with `https://store.steampowered.com/`.
 Add `?cc=DE` to use the German storefront. The default storefront is `US`.
-The browser worker checks the visible rows in the signed-out homepage tab once
-an hour. Steam applies its storefront filters before the parser reads the list.
-Account settings and ownership of base games can change which DLC Steam shows.
+The HTTP worker checks the signed-out homepage tab once an hour. It reads the
+tab and its product data in one request and applies Steam's guest selection
+rules. Account settings and ownership of base games can change which DLC Steam
+shows after sign-in.
 
 Items use the calendar release date when Steam lists a full date, and the time
 of discovery otherwise. The item text records the storefront's formatted price,

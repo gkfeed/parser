@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from datetime import UTC, datetime, timedelta
@@ -5,14 +6,11 @@ from typing import override
 from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup, Tag
-from selenium.common.exceptions import TimeoutException
-from selenium.webdriver.remote.webdriver import WebDriver
-from selenium.webdriver.support.ui import WebDriverWait
 
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemLinkHashExtension
-from app.extensions.parsers.selenium import SeleniumParserExtension
 from app.serializers.feed import Item
+from app.services.http import HttpRequestError, HttpService
 from app.utils.datetime import parse_datetime
 from app.utils.html import require_tag, required_attr, required_text
 
@@ -23,13 +21,17 @@ _RELEASE_DATE = re.compile(
     rf"(?:(?:{_MONTH}) [0-9]{{1,2}}|[0-9]{{1,2}} (?:{_MONTH})), [0-9]{{4}}"
 )
 _ITEM_KEY = re.compile(r"(App|Sub|Bundle)_([1-9][0-9]*)")
+_DATASET = re.compile(r"\bGStoreItemData\.AddStoreItemDataSet\(\s*(?=\{)")
+_DATASET_GROUPS = {"App": "rgApps", "Sub": "rgPackages", "Bundle": "rgBundles"}
+_NO_DEFAULT_DESCRIPTORS = re.compile(r'"bNoDefaultDescriptors"\s*:\s*true\b')
 _TAB = "tab_newreleases_content_trigger"
 _TAB_LIST = f'#tab_newreleases_content > .tab_content_items[aria-labelledby="{_TAB}"]'
+_TAB_SIZE = 10
+_ADULT_CONTENT_DESCRIPTOR = 3
 
 
-class SteamPopularNewFeed(ItemLinkHashExtension, SeleniumParserExtension):
+class SteamPopularNewFeed(ItemLinkHashExtension):
     success_result_delay = timedelta(hours=1)
-    _page_load_timeout_seconds = 20
 
     @override
     async def _parse_items(self) -> list[Item]:
@@ -47,11 +49,16 @@ class SteamPopularNewFeed(ItemLinkHashExtension, SeleniumParserExtension):
         country = countries[0].upper()
 
         try:
-            html = await self._fetch_html(f"{_STORE}/?l=english&cc={country}#{_TAB}")
-        except TimeoutException as exc:
-            raise FeedUnavailable(self.feed.url, "steam_tab_not_ready") from exc
+            async with asyncio.timeout(20):
+                response = await HttpService.get_response(
+                    f"{_STORE}/?l=english&cc={country}"
+                )
+        except (HttpRequestError, TimeoutError) as exc:
+            raise FeedUnavailable(self.feed.url, "http_request_failed") from exc
+        if response.status != 200:
+            raise FeedUnavailable(self.feed.url, f"steam_http_{response.status}")
 
-        soup = BeautifulSoup(html, "lxml", from_encoding="utf-8")
+        soup = BeautifulSoup(response.content, "lxml", from_encoding="utf-8")
         config_tag = require_tag(
             soup.select_one("#application_config"), "Steam store config"
         )
@@ -67,65 +74,99 @@ class SteamPopularNewFeed(ItemLinkHashExtension, SeleniumParserExtension):
                 self.feed.url, "unexpected_steam_store_region_or_language"
             )
 
-        tab = require_tag(soup.select_one(_TAB_LIST), "Steam Popular New Releases list")
-        if tab.find(
-            string=lambda value: bool(value and value.strip()), recursive=False
-        ):
-            raise ValueError("Unexpected text in Steam Popular New Releases list")
-
         observed_at = datetime.now(UTC)
-        items: dict[str, Item] = {}
-        for row in tab.find_all(recursive=False):
-            if (
-                not isinstance(row, Tag)
-                or row.name != "a"
-                or "tab_row_item" not in row.get_attribute_list("class")
-            ):
-                raise ValueError("Unexpected row in Steam Popular New Releases list")
-            item = _parse_row(row, country, observed_at)
-            items.setdefault(item.link, item)
-        return list(items.values())
+        return [
+            _parse_row(row, country, observed_at, kind, item_id)
+            for (kind, item_id), row in _popular_rows(soup)
+        ]
 
-    @override
-    def make_actions(self, driver: WebDriver) -> None:
-        status = driver.execute_script(
-            "return performance.getEntriesByType('navigation')[0]?.responseStatus;"
-        )
-        if status != 200:
-            raise FeedUnavailable(self.feed.url, f"steam_http_{status}")
 
-        WebDriverWait(driver, 10).until(
-            lambda browser: browser.execute_script(
-                """
-                const trigger = document.getElementById(arguments[0]);
-                const list = document.querySelector(arguments[1]);
-                return Boolean(Array.isArray(window.GHomepage?.oDisplayLists?.popular_new)
-                    && trigger?.getAttribute('aria-selected') === 'true'
-                    && list?.getClientRects().length);
-                """,
-                _TAB,
-                _TAB_LIST,
-            )
+def _popular_rows(soup: BeautifulSoup) -> list[tuple[tuple[str, str], Tag]]:
+    tab = require_tag(soup.select_one(_TAB_LIST), "Steam Popular New Releases list")
+    rows = tab.find_all(recursive=False)
+    if not rows and tab.get_text(strip=True):
+        raise ValueError("Unexpected text in Steam Popular New Releases list")
+    candidates: dict[tuple[str, str], Tag] = {}
+    for row in rows:
+        if (
+            not isinstance(row, Tag)
+            or row.name != "a"
+            or "tab_row_item" not in row.get_attribute_list("class")
+        ):
+            raise ValueError("Unexpected row in Steam Popular New Releases list")
+        key_match = _ITEM_KEY.fullmatch(
+            required_attr(row, "data-ds-itemkey", "Steam item key")
         )
-        # Steam sends more rows than it displays. Keep the rendered rows only.
-        driver.execute_script(
-            """
-            const list = document.querySelector(arguments[0]);
-            for (const row of list.querySelectorAll(':scope > a.tab_row_item')) {
-                if (!row.getClientRects().length || getComputedStyle(row).visibility === 'hidden') {
-                    row.remove();
-                }
+        if key_match is None:
+            raise ValueError("Invalid Steam item key")
+        kind, item_id = key_match.groups()
+        candidates.setdefault((kind, item_id), row)
+    if not candidates:
+        return []
+
+    scripts = [script.get_text() for script in soup.select("script:not([src])")]
+    decoder = json.JSONDecoder()
+    datasets = [
+        decoder.raw_decode(script, match.end())[0]
+        for script in scripts
+        for match in _DATASET.finditer(script)
+    ]
+    descriptor_excluded = not any(
+        _NO_DEFAULT_DESCRIPTORS.search(script) for script in scripts
+    )
+
+    # Steam's signed-out homepage prefers Windows items localized for the page.
+    # It fills unused slots with English fallback items, then keeps the page order.
+    preferred = []
+    fallback = []
+    for key in candidates:
+        kind, item_id = key
+        data = _store_item_data(datasets, kind, item_id)
+        if not data.get("os_windows"):
+            continue
+        if kind != "App":
+            preferred.append(key)
+            continue
+        # A known parent app must be owned to show its add-on on the homepage.
+        if data.get("dlc_for_app") or data.get("no_main_cap"):
+            continue
+        descriptors = data.get("descids", [])
+        if descriptor_excluded and _ADULT_CONTENT_DESCRIPTOR in descriptors:
+            continue
+        if data.get("localized"):
+            preferred.append(key)
+        elif data.get("localized_english"):
+            fallback.append(key)
+
+    selected = set((preferred + fallback)[:_TAB_SIZE])
+    return [(key, row) for key, row in candidates.items() if key in selected]
+
+
+def _store_item_data(datasets: list[dict], kind: str, item_id: str) -> dict:
+    parts = []
+    for dataset in datasets:
+        group = dataset.get(_DATASET_GROUPS[kind])
+        if isinstance(group, dict) and item_id in group:
+            parts.append(group[item_id])
+    if not parts or any(not isinstance(part, dict) for part in parts):
+        raise ValueError(f"Missing Steam store metadata for {kind}_{item_id}")
+
+    data: dict = {}
+    # Steam keeps the first truthy value across datasets. Arrays are truthy in JavaScript.
+    for part in reversed(parts):
+        data.update(
+            {
+                field: value
+                for field, value in part.items()
+                if value or isinstance(value, (list, dict))
             }
-            """,
-            _TAB_LIST,
         )
+    return data
 
 
-def _parse_row(row: Tag, country: str, observed_at: datetime) -> Item:
-    key = _ITEM_KEY.fullmatch(required_attr(row, "data-ds-itemkey", "Steam item key"))
-    if key is None:
-        raise ValueError("Invalid Steam item key")
-    kind, item_id = key.groups()
+def _parse_row(
+    row: Tag, country: str, observed_at: datetime, kind: str, item_id: str
+) -> Item:
     title = require_tag(row.select_one(".tab_item_title"), "Steam title")
 
     return Item(
