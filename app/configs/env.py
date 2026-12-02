@@ -4,6 +4,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+FEED_POLL_NOTIFICATIONS = os.environ.get("FEED_POLL_NOTIFICATIONS", "").lower() in {
+    "1",
+    "true",
+}
+
 try:
     DB_URL = os.environ["DB_URL"]
     TWITCH_CLIENT_ID = os.environ["TWITCH_CLIENT_ID"]

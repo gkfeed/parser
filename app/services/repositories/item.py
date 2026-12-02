@@ -26,25 +26,31 @@ class ItemsRepository(BaseRepository):
 
     async def add_items_to_feed(self, feed: Feed, items: list[Item]) -> list[Item]:
         async with self._session_factory() as session, session.begin():
-            unseen_items = await self._skip_known_hashes(session, feed.id, items)
-            new_rows = await self._new_item_rows(session, feed.id, unseen_items)
-            session.add_all(new_rows)
-            session.add_all(
-                ItemHash(hash=item.hash, feed_id=feed.id)
-                for item in unseen_items
-                if item.hash
-            )
+            unseen_items, inserted = await self.stage_items(session, feed.id, items)
 
         logger.info(
             "items_persisted",
             received=len(items),
-            inserted=len(new_rows),
+            inserted=inserted,
             known_hash_skipped=len(items) - len(unseen_items),
-            existing_item_skipped=len(unseen_items) - len(new_rows),
+            existing_item_skipped=len(unseen_items) - inserted,
             returned=len(unseen_items),
         )
         # Return items that passed the hash check, even if their row already exists.
         return unseen_items
+
+    async def stage_items(
+        self, session: AsyncSession, feed_id: int, items: list[Item]
+    ) -> tuple[list[Item], int]:
+        unseen_items = await self._skip_known_hashes(session, feed_id, items)
+        new_rows = await self._new_item_rows(session, feed_id, unseen_items)
+        session.add_all(new_rows)
+        session.add_all(
+            ItemHash(hash=item.hash, feed_id=feed_id)
+            for item in unseen_items
+            if item.hash
+        )
+        return unseen_items, len(new_rows)
 
     async def _skip_known_hashes(
         self, session: AsyncSession, feed_id: int, items: list[Item]
