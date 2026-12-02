@@ -69,6 +69,21 @@ To skip parser types in all workers, add them to `ignored_parser_types`:
 ignored_parser_types = {Parser.YT, Parser.REZKA_COLLECTION}
 ```
 
+## Steam Popular New Releases
+
+Use the feed type `steam:popular-new` with `https://store.steampowered.com/`.
+Add `?cc=DE` to use the German storefront. The default storefront is `US`.
+The browser worker checks the visible rows in the signed-out homepage tab once
+an hour. Steam applies its storefront filters before the parser reads the list.
+Account settings and ownership of base games can change which DLC Steam shows.
+
+Items use the calendar release date when Steam lists a full date, and the time
+of discovery otherwise. The item text records the storefront's formatted price,
+including the currency shown by Steam, and any discount at discovery. A product
+is saved once per feed by its Steam URL type and ID, even if it leaves the tab,
+returns later, or changes price. If Steam returns the tab with an empty list,
+the next check follows the regular schedule. Source failures use retry backoff.
+
 ## Docker worker logs
 
 Docker workers append their stdout and stderr to persistent text files:

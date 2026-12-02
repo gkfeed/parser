@@ -38,6 +38,7 @@ class ParserId(StrEnum):
     SASFLIX = "sasflix"
     PORNO365 = "porno365"
     AUTHOR_TODAY = "author.today"
+    STEAM_POPULAR_NEW = "steam:popular-new"
 
     @property
     def task_name(self) -> str:
