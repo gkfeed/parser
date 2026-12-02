@@ -61,7 +61,7 @@ async def test_youtube_limits_channel_and_playlist_results(
 ) -> None:
     feed = Feed(id=1, title="YouTube", type="yt", url=url)
 
-    items = await YoutubeFeed(feed, {}).items
+    items = await YoutubeFeed(feed).items
 
     assert len(items) == 5
     assert fake_youtube_dl.calls[0]["options"]["playlist_items"] == "1-5"
@@ -73,7 +73,7 @@ async def test_tiktok_limits_channel_extraction(
     url = "https://www.tiktok.test/@channel"
     feed = Feed(id=1, title="TikTok", type="tiktok", url=url)
 
-    items = await TikTokFeed(feed, {}).items
+    items = await TikTokFeed(feed).items
 
     assert len(items) == 10
     channel_call = next(call for call in fake_youtube_dl.calls if call["url"] == url)

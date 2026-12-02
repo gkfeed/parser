@@ -6,11 +6,11 @@ from structlog.contextvars import bound_contextvars, clear_contextvars
 
 from app.configs.env import BROKER_URL
 from app.core.parser_id import ParserId
+from app.core.parsers import create_parser
 from app.extensions.parsers.base import BaseFeed
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemsHashExtension
 from app.extensions.parsers.result_size import ResultSizeExtension
-from app.parsers import PARSERS
 from app.serializers.feed import Feed, FeedFailure, FeedResult, Item
 from app.services.broker import BrokerError, BrokerResultTooLarge, BrokerService, Task
 
@@ -43,14 +43,10 @@ async def run_worker(parser_id: ParserId):
 
 async def _process_feed(task: Task, feed: Feed, broker: BrokerService) -> None:
     started = monotonic()
-    parser = PARSERS.get(feed.type)
     logger.info("feed_processing_started")
 
-    if not parser:
-        raise ValueError(f"No parser found for feed type: {feed.type}")
-
     try:
-        parser_instance = parser(feed, {})
+        parser_instance = create_parser(feed)
         items = await parser_instance.items
 
         if isinstance(parser_instance, ItemsHashExtension):
@@ -91,8 +87,8 @@ async def _submit_result(
     rejected_size: int | None = None
     result = FeedResult(
         items=items,
-        retry_at=parser.data.get("retry_at"),
-        youtube_search_started_at=parser.data.get("youtube_search_started_at"),
+        retry_at=parser.retry_at,
+        youtube_search_started_at=parser.poll_started_at,
     )
     exclude = (
         {"youtube_search_started_at"}
