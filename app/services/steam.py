@@ -1,7 +1,7 @@
 import asyncio
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -18,6 +18,9 @@ from app.services.http import HttpRequestError, HttpService
 
 logger = structlog.get_logger(__name__)
 _WISHLIST_URL = "https://api.steampowered.com/IWishlistService/GetWishlist/v1/"
+_SHARED_WISHLIST_URL = (
+    "https://api.steampowered.com/IWishlistService/GetWishlistSortedFiltered/v1/"
+)
 _STORE_URL = "https://store.steampowered.com/api/appdetails"
 _NAMES_URL = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/"
 _BATCH_SIZE = 40
@@ -28,6 +31,7 @@ _OFFER_CACHE_SECONDS = 600
 class SteamWishlist:
     steam_id: str
     country: str
+    share_token: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_url(cls, url: str) -> "SteamWishlist":
@@ -36,19 +40,27 @@ class SteamWishlist:
             "steamcommunity.com",
             "store.steampowered.com",
         }:
-            raise ValueError("Expected a Steam profile or public wishlist URL")
+            raise ValueError("Expected a Steam profile or wishlist URL")
         pattern = r"/profiles/([0-9]{17})(?:/wishlist)?/?"
         if source.netloc == "store.steampowered.com":
             pattern = r"/wishlist/profiles/([0-9]{17})/?"
         match = re.fullmatch(pattern, source.path)
         if not match:
             raise ValueError("Expected a Steam profile URL with a numeric Steam ID")
-        country, *extra = parse_qs(source.query, keep_blank_values=True).get(
-            "cc", ["US"]
-        )
+        params = parse_qs(source.query, keep_blank_values=True)
+        country, *extra = params.get("cc", ["US"])
         if extra or not re.fullmatch(r"[A-Za-z]{2}", country):
             raise ValueError("Expected a two-letter Steam store country in cc")
-        return cls(steam_id=match[1], country=country.upper())
+        tokens = params.get("st", [])
+        token = tokens[0] if tokens else None
+        if token is not None and (
+            source.netloc != "store.steampowered.com"
+            or len(tokens) != 1
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", token)
+            or int(token) >= 2**64
+        ):
+            raise ValueError("Invalid Steam wishlist share link")
+        return cls(steam_id=match[1], country=country.upper(), share_token=token)
 
     @property
     def url(self) -> str:
@@ -96,18 +108,45 @@ class SteamStore:
         )
 
     async def _wishlist_ids(self, wishlist: SteamWishlist) -> list[int]:
-        url = f"{_WISHLIST_URL}?{urlencode({'steamid': wishlist.steam_id})}"
-        result, data = await self._get_json(url)
-        if result == "15":
+        result, data = await self._request_wishlist(wishlist)
+        if result == "15" or (wishlist.share_token is not None and result == "27"):
+            reason = (
+                "Steam wishlist share link is invalid or revoked"
+                if wishlist.share_token is not None
+                else "Steam wishlist is not public or unavailable"
+            )
             raise FeedUnavailable(
                 wishlist.url,
-                "Steam wishlist is not public or unavailable",
+                reason,
                 retry_at=datetime.now(UTC) + timedelta(hours=6),
             )
         if result != "1":
             raise ValueError(f"Unexpected Steam wishlist result: {result}")
         wishlist_data = _WishlistResponse.model_validate(data["response"])
         return list(dict.fromkeys(item.appid for item in wishlist_data.items))
+
+    async def _request_wishlist(
+        self, wishlist: SteamWishlist
+    ) -> tuple[str | None, dict]:
+        if wishlist.share_token is None:
+            return await self._get_json(
+                f"{_WISHLIST_URL}?{urlencode({'steamid': wishlist.steam_id})}"
+            )
+
+        request = {
+            "steamid": wishlist.steam_id,
+            "share_token": wishlist.share_token,
+            "context": {"country_code": wishlist.country, "language": "english"},
+            "data_request": {},
+        }
+        query = urlencode({"input_json": json.dumps(request, separators=(",", ":"))})
+        try:
+            return await self._get_json(f"{_SHARED_WISHLIST_URL}?{query}")
+        except HttpRequestError as exc:
+            # HTTP client exceptions may contain the full request URL.
+            raise HttpRequestError(
+                "Steam shared wishlist request failed", status=exc.status
+            ) from None
 
     async def _offers(
         self, cache: Redis, app_ids: list[int], country: str

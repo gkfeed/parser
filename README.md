@@ -39,11 +39,13 @@ back to a different logging configuration.
 
 ## Worker Parser Configuration
 
-Use feed type `steam:wishlist` with a public Steam profile URL such as
-`https://steamcommunity.com/profiles/76561197972494985/`. Create the feed
-through the API with an explicit `title`, `type`, and `url`. Append `?cc=DE`
-to use the German store. The default store country is `US`. Steam's
-**Game details** privacy setting must allow public access to the wishlist.
+Use feed type `steam:wishlist` with the link from **Share** at the top of
+your Steam wishlist. Keep the `st` parameter in the URL. The share link
+works with a private wishlist and can be revoked in Steam. Public profile
+and wishlist links also work when Steam's **Game details** setting is public.
+Create the feed through the API with an explicit `title`, `type`, and `url`.
+The default store country is `US`. Add `cc=DE` to the URL query to use the
+German store.
 
 The HTTP worker checks the wishlist and its prices every three hours. Any
 discount qualifies. The first check groups existing deals into one feed item.

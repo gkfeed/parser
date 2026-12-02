@@ -16,7 +16,9 @@ class SteamWishlistFeed(BaseFeed):
         try:
             wishlist = SteamWishlist.from_url(self.feed.url)
         except ValueError as exc:
-            raise FeedUnavailable(self.feed.url, str(exc)) from exc
+            raise FeedUnavailable(
+                "https://store.steampowered.com/wishlist/", str(exc)
+            ) from exc
         self.data["steam_wishlist"] = await SteamStore().observe(wishlist)
         return []
 
