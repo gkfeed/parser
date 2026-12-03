@@ -4,9 +4,8 @@ from socket import AF_INET, SOCK_STREAM, socket
 import pytest
 from aiohttp import web
 
-from app.core.parsers import FeedParsingContext
+from app.core.parsers import create_parser
 from app.extensions.parsers.exceptions import FeedUnavailable
-from app.parsers import PARSERS
 from app.serializers.feed import Feed
 from app.services.epic_games import EpicGamesClient
 
@@ -75,13 +74,10 @@ async def test_epic_feed_http_and_persistence(
         type="epic:freegames",
         url="https://store.epicgames.com/en-US/free-games",
     )
-    context = FeedParsingContext()
-    for parser_id, parser in PARSERS.items():
-        context.register_parser(parser_id, parser)
 
     async def fetch(version):
         monkeypatch.setattr(EpicGamesClient, "url", f"{base_url}?v={version}")
-        return await context.execute_parser(feed, {})
+        return await create_parser(feed).items
 
     try:
         first = await fetch(1)

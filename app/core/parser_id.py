@@ -14,6 +14,7 @@ class ParserId(StrEnum):
     REDDIT = "reddit"
     VK = "vk"
     VKVIDEO = "vkvideo"
+    DZEN = "dzen"
     YT = "yt"
     RANOBE_ME = "ranobe.me"
     SPOTI = "spoti"
@@ -37,6 +38,7 @@ class ParserId(StrEnum):
     SASFLIX = "sasflix"
     PORNO365 = "porno365"
     AUTHOR_TODAY = "author.today"
+    SOUNDCLOUD = "soundcloud"
     EPIC_FREE_GAMES = "epic:freegames"
 
     @property
