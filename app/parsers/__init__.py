@@ -29,6 +29,7 @@ from .shiki import ShikiFeed
 from .shiki_ongoing import ShikiOngoingFeed
 from .soundcloud import SoundCloudFeed
 from .spoti import SpotifyFeed, SpotifyPlaylistFeed
+from .steam_wishlist import SteamWishlistFeed
 from .stories import InstagramStoriesFeed
 from .telegram import TelegramFeed
 from .tiktok import TikTokFeed
@@ -103,6 +104,7 @@ class Parser(Enum):
     PORNO365 = ParserConfig(ParserId.PORNO365, Porno365Feed)
     AUTHOR_TODAY = ParserConfig(ParserId.AUTHOR_TODAY, AuthorTodayFeed)
     SOUNDCLOUD = ParserConfig(ParserId.SOUNDCLOUD, SoundCloudFeed)
+    STEAM_WISHLIST = ParserConfig(ParserId.STEAM_WISHLIST, SteamWishlistFeed)
 
 
 # NOTE: inconsistent api

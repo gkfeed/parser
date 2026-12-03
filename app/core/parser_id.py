@@ -39,6 +39,7 @@ class ParserId(StrEnum):
     PORNO365 = "porno365"
     AUTHOR_TODAY = "author.today"
     SOUNDCLOUD = "soundcloud"
+    STEAM_WISHLIST = "steam:wishlist"
 
     @property
     def task_name(self) -> str:

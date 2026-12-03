@@ -39,6 +39,23 @@ back to a different logging configuration.
 
 ## Worker Parser Configuration
 
+Use feed type `steam:wishlist` with the link from **Share** at the top of
+your Steam wishlist. Keep the `st` parameter in the URL. The share link
+works with a private wishlist and can be revoked in Steam. Public profile
+and wishlist links also work when Steam's **Game details** setting is public.
+Create the feed through the API with an explicit `title`, `type`, and `url`.
+The default store country is `US`. Add `cc=DE` to the URL query to use the
+German store.
+
+The HTTP worker checks the wishlist and its prices every three hours. Any
+discount qualifies. The first check groups existing deals into one feed item.
+Later checks report new discounts and price drops where the discount increased
+by at least ten percentage points since the last alert. Removed games stop
+being tracked. An unavailable list keeps the last successful observation.
+Wishlist state is stored in the parser's Redis. Keep the `redis_data` volume
+across deployments. Deleting the volume or going 90 days without a successful
+check causes the next successful check to start with a new digest.
+
 Worker parser types are configured in `app/configs/workers.py`.
 
 - `worker_light` handles one light-parser task at a time in each container.

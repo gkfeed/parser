@@ -17,6 +17,7 @@ from app.services.broker import (
     BrokerNoWorker,
     BrokerService,
 )
+from app.services.repositories.steam_wishlist import SteamWishlistRepository
 
 logger = structlog.get_logger(__name__)
 
@@ -50,6 +51,7 @@ class Dispatcher:
         parsers: Mapping[ParserId, type[BaseFeed]]
         | Mapping[str, type[BaseFeed]] = PARSERS,
         broker_wait_timeout: int = 300,
+        steam_wishlist_repository: SteamWishlistRepository | None = None,
     ):
         self.broker = broker
         self.feed_parser_repository = feed_parser_repository
@@ -59,6 +61,7 @@ class Dispatcher:
             ParserId(parser_id): parser for parser_id, parser in parsers.items()
         }
         self.broker_wait_timeout = broker_wait_timeout
+        self.steam_wishlist_repository = steam_wishlist_repository
         self._failure_counts: dict[int, int] = {}
 
     async def dispatch(self):
@@ -116,7 +119,16 @@ class Dispatcher:
         policy = ParserConfig(feed.type, parser_cls).scheduling_policy
         delta = policy.delay_for_result(has_items=bool(items))
 
-        if items:
+        if snapshot := result.steam_wishlist:
+            if self.steam_wishlist_repository is None:
+                raise RuntimeError("Steam wishlist repository is not configured")
+            saved = await self.steam_wishlist_repository.record(feed, snapshot)
+            logger.info(
+                "steam_wishlist_observed",
+                games=len(snapshot.offers),
+                items=saved,
+            )
+        elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
 
         now = datetime.now(UTC)
@@ -156,4 +168,8 @@ class Dispatcher:
             task_key=f"feed:{feed.id}",
         )
 
-        return FeedResult.model_validate_json(items_json)
+        result = FeedResult.model_validate_json(items_json)
+        expects_snapshot = feed.type == ParserId.STEAM_WISHLIST
+        if expects_snapshot != (result.steam_wishlist is not None):
+            raise ValueError("Broker result does not match the feed type")
+        return result
