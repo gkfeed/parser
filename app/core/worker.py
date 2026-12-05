@@ -11,7 +11,7 @@ from app.extensions.parsers.base import BaseFeed
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemsHashExtension
 from app.extensions.parsers.result_size import ResultSizeExtension
-from app.serializers.feed import Feed, FeedFailure, Item
+from app.serializers.feed import Feed, FeedFailure, FeedResult, Item
 from app.services.broker import BrokerError, BrokerResultTooLarge, BrokerService, Task
 
 logger = structlog.get_logger(__name__)
@@ -85,7 +85,7 @@ async def _submit_result(
 ) -> None:
     original_items = items
     rejected_size: int | None = None
-    result = parser.build_result(items)
+    result = FeedResult(items=items, retry_at=parser.retry_at)
     for attempt in range(_MAX_RESULT_RESIZE_ATTEMPTS + 1):
         items_json = result.model_dump_json()
         if rejected_size is not None and len(items_json) >= rejected_size:

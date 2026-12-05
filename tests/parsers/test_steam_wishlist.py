@@ -14,11 +14,10 @@ async def test_read_public_steam_profile_wishlist():
         type=ParserId.STEAM_WISHLIST,
     )
     parser = create_parser(feed)
-    result = parser.build_result(await parser.items)
-    observation = result.steam_wishlist
+    items = await parser.items
 
-    assert observation is not None
-    assert observation.country == "DE"
-    assert any(
-        offer.price.currency == "EUR" for offer in observation.offers.values() if offer
+    assert any("(EUR)" in item.text and "Ends " in item.text for item in items)
+    assert all(
+        item.hash and item.link.startswith("https://store.steampowered.com/app/")
+        for item in items
     )

@@ -1,20 +1,17 @@
-from datetime import timedelta
+import json
+from datetime import UTC, datetime, timedelta
+from html import escape
 from typing import override
 
-from app.extensions.parsers.base import BaseFeed
 from app.extensions.parsers.exceptions import FeedUnavailable
-from app.serializers.feed import Feed, FeedResult, Item
-from app.serializers.steam import SteamWishlistObservation
-from app.services.steam import SteamStore, SteamWishlist
+from app.extensions.parsers.hash import ItemsHashExtension
+from app.serializers.feed import Item
+from app.services.hash import HashService
+from app.services.steam import SteamDeal, SteamStore, SteamWishlist
 
 
-class SteamWishlistFeed(BaseFeed):
-    empty_result_delay = timedelta(hours=3)
-    success_result_delay = timedelta(hours=3)
-
-    def __init__(self, feed: Feed) -> None:
-        super().__init__(feed)
-        self._observation: SteamWishlistObservation | None = None
+class SteamWishlistFeed(ItemsHashExtension):
+    empty_result_delay = success_result_delay = timedelta(hours=3)
 
     @override
     async def _parse_items(self) -> list[Item]:
@@ -24,13 +21,39 @@ class SteamWishlistFeed(BaseFeed):
             raise FeedUnavailable(
                 "https://store.steampowered.com/wishlist/", str(exc)
             ) from exc
-        self._observation = await SteamStore().observe(wishlist)
-        return []
+        deals = await SteamStore().discounts(wishlist)
+        now = datetime.now(UTC)
+        return [
+            _deal_item(deal, wishlist.country, now)
+            for deal in deals
+            if deal.ends_at is None or deal.ends_at > now
+        ]
 
-    @override
-    def build_result(self, items: list[Item]) -> FeedResult:
-        if self._observation is None:
-            raise RuntimeError("Steam wishlist has not been observed")
-        return FeedResult(
-            items=items, retry_at=self.retry_at, steam_wishlist=self._observation
-        )
+
+def _deal_item(deal: SteamDeal, country: str, now: datetime) -> Item:
+    price = deal.price
+    ends_at = deal.ends_at.astimezone(UTC).isoformat() if deal.ends_at else None
+    identity = json.dumps(
+        [
+            deal.app_id,
+            country,
+            price.currency,
+            price.initial,
+            price.final,
+            price.discount_percent,
+            ends_at,
+        ]
+    )
+    text = (
+        f"{escape(price.final_formatted)} ({price.currency}), "
+        f"was {escape(price.initial_formatted)} · {country}"
+    )
+    if ends_at:
+        text += f" · Ends {ends_at}"
+    return Item(
+        title=f"{deal.name} · Steam −{price.discount_percent}%",
+        text=text,
+        date=now,
+        link=f"https://store.steampowered.com/app/{deal.app_id}/",
+        hash=HashService.hash_str(identity),
+    )

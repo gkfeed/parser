@@ -5,7 +5,7 @@ from typing import ClassVar, final
 from structlog.contextvars import bound_contextvars
 
 from app.core.worker_kind import WorkerKind
-from app.serializers.feed import Feed, FeedResult, Item
+from app.serializers.feed import Feed, Item
 
 
 class BaseFeed:
@@ -22,9 +22,6 @@ class BaseFeed:
     async def items(self) -> list[Item]:
         with bound_contextvars(feed_id=self.feed.id, parser=self.feed.type):
             return await self._parse_items()
-
-    def build_result(self, items: list[Item]) -> FeedResult:
-        return FeedResult(items=items, retry_at=self.retry_at)
 
     @abstractmethod
     async def _parse_items(self) -> list[Item]:

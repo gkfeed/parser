@@ -2,29 +2,23 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from itertools import batched
+from typing import Self
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-import structlog
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, model_validator
 
-from app.configs.env import REDIS_HOST
 from app.extensions.parsers.exceptions import FeedUnavailable
-from app.serializers.steam import SteamOffer, SteamPrice, SteamWishlistObservation
 from app.services.http import HttpRequestError, HttpService
 
-logger = structlog.get_logger(__name__)
 _WISHLIST_URL = "https://api.steampowered.com/IWishlistService/GetWishlist/v1/"
 _SHARED_WISHLIST_URL = (
     "https://api.steampowered.com/IWishlistService/GetWishlistSortedFiltered/v1/"
 )
 _STORE_URL = "https://store.steampowered.com/api/appdetails"
-_NAMES_URL = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/"
+_STORE_ITEMS_URL = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/"
 _BATCH_SIZE = 40
-_OFFER_CACHE_SECONDS = 600
 
 
 @dataclass(frozen=True)
@@ -75,6 +69,31 @@ class _WishlistResponse(BaseModel):
     items: list[_WishlistItem] = Field(default_factory=list)
 
 
+class SteamPrice(BaseModel):
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    initial: int = Field(ge=0, strict=True)
+    final: int = Field(ge=0, strict=True)
+    discount_percent: int = Field(ge=0, le=100, strict=True)
+    initial_formatted: str
+    final_formatted: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_amounts(self) -> Self:
+        if self.final > self.initial or (
+            self.discount_percent and self.final == self.initial
+        ):
+            raise ValueError("Inconsistent Steam price")
+        return self
+
+
+@dataclass(frozen=True)
+class SteamDeal:
+    app_id: int
+    name: str
+    price: SteamPrice
+    ends_at: datetime | None
+
+
 class _PriceData(BaseModel):
     price_overview: SteamPrice | None = None
 
@@ -83,10 +102,44 @@ class _PriceEntry(BaseModel):
     success: bool = Field(strict=True)
     data: _PriceData | tuple[()] | None = None
 
+    @property
+    def active_discount(self) -> SteamPrice | None:
+        if not self.success or not isinstance(self.data, _PriceData):
+            return None
+        price = self.data.price_overview
+        return price if price and price.discount_percent else None
+
+
+class _Discount(BaseModel):
+    discount_end_date: AwareDatetime | None = None
+
+
+class _PurchaseOption(BaseModel):
+    final_price_in_cents: int | None = None
+    discount_pct: int = 0
+    active_discounts: list[_Discount] = Field(default_factory=list)
+
+    def discount_end(self, price: SteamPrice) -> datetime | None:
+        if (
+            self.final_price_in_cents != price.final
+            or self.discount_pct != price.discount_percent
+        ):
+            return None
+        return min(
+            (
+                discount.discount_end_date
+                for discount in self.active_discounts
+                if discount.discount_end_date is not None
+                and discount.discount_end_date.timestamp() > 0
+            ),
+            default=None,
+        )
+
 
 class _StoreItem(BaseModel):
     id: int
     name: str = Field(max_length=512)
+    best_purchase_option: _PurchaseOption | None = None
 
 
 _PRICE_ENTRIES = TypeAdapter(dict[int, _PriceEntry])
@@ -94,18 +147,11 @@ _STORE_ITEMS = TypeAdapter(list[_StoreItem])
 
 
 class SteamStore:
-    async def observe(self, wishlist: SteamWishlist) -> SteamWishlistObservation:
-        observed_at = datetime.now(UTC)
-        app_ids = await self._wishlist_ids(wishlist)
-        offers: dict[int, SteamOffer | None] = {}
-        if app_ids:
-            async with Redis(
-                host=REDIS_HOST, socket_timeout=2, socket_connect_timeout=2
-            ) as cache:
-                offers = await self._offers(cache, app_ids, wishlist.country)
-        return SteamWishlistObservation(
-            country=wishlist.country, observed_at=observed_at, offers=offers
-        )
+    async def discounts(self, wishlist: SteamWishlist) -> list[SteamDeal]:
+        deals: list[SteamDeal] = []
+        for batch in batched(await self._wishlist_ids(wishlist), _BATCH_SIZE):
+            deals.extend(await self._fetch_deals(batch, wishlist.country))
+        return deals
 
     async def _wishlist_ids(self, wishlist: SteamWishlist) -> list[int]:
         result, data = await self._request_wishlist(wishlist)
@@ -115,11 +161,7 @@ class SteamStore:
                 if wishlist.share_token is not None
                 else "Steam wishlist is not public or unavailable"
             )
-            raise FeedUnavailable(
-                wishlist.url,
-                reason,
-                retry_at=datetime.now(UTC) + timedelta(hours=6),
-            )
+            raise FeedUnavailable(wishlist.url, reason)
         if result != "1":
             raise ValueError(f"Unexpected Steam wishlist result: {result}")
         wishlist_data = _WishlistResponse.model_validate(data["response"])
@@ -148,55 +190,9 @@ class SteamStore:
                 "Steam shared wishlist request failed", status=exc.status
             ) from None
 
-    async def _offers(
-        self, cache: Redis, app_ids: list[int], country: str
-    ) -> dict[int, SteamOffer | None]:
-        keys = {app_id: f"steam:offer:v1:{country}:{app_id}" for app_id in app_ids}
-        offers = await self._cached_offers(cache, keys)
-        missing = (app_id for app_id in keys if app_id not in offers)
-        for batch in batched(missing, _BATCH_SIZE):
-            fetched = await self._fetch_offers(batch, country)
-            offers.update(fetched)
-            await self._cache_offers(cache, keys, fetched)
-        return offers
-
-    @staticmethod
-    async def _cached_offers(
-        cache: Redis, keys: dict[int, str]
-    ) -> dict[int, SteamOffer | None]:
-        try:
-            cached = await cache.mget(list(keys.values()))
-            return {
-                app_id: SteamOffer.model_validate_json(value)
-                for app_id, value in zip(keys, cached, strict=True)
-                if value is not None
-            }
-        except (RedisError, ValidationError):
-            logger.warning("steam_offer_cache_read_failed")
-            return {}
-
-    @staticmethod
-    async def _cache_offers(
-        cache: Redis, keys: dict[int, str], offers: dict[int, SteamOffer | None]
-    ) -> None:
-        priced = {
-            keys[app_id]: offer.model_dump_json()
-            for app_id, offer in offers.items()
-            if offer is not None
-        }
-        if not priced:
-            return
-        try:
-            async with cache.pipeline(transaction=False) as pipe:
-                for key, value in priced.items():
-                    pipe.set(key, value, ex=_OFFER_CACHE_SECONDS)
-                await pipe.execute()
-        except RedisError:
-            logger.warning("steam_offer_cache_write_failed")
-
-    async def _fetch_offers(
+    async def _fetch_deals(
         self, app_ids: tuple[int, ...], country: str
-    ) -> dict[int, SteamOffer | None]:
+    ) -> list[SteamDeal]:
         params = {
             "appids": ",".join(map(str, app_ids)),
             "cc": country.lower(),
@@ -204,37 +200,41 @@ class SteamStore:
         }
         _, data = await self._get_json(f"{_STORE_URL}?{urlencode(params)}")
         entries = _PRICE_ENTRIES.validate_python(data)
-        offers = {app_id: self._offer(entries[app_id]) for app_id in app_ids}
         discounted = {
-            app_id: offer
-            for app_id, offer in offers.items()
-            if offer and offer.price.discount_percent
+            app_id: price
+            for app_id in app_ids
+            if (price := entries[app_id].active_discount) is not None
         }
-        if discounted:
-            names = await self._fetch_names(list(discounted), country)
-            for app_id, offer in discounted.items():
-                offer.name = names.get(app_id)
-        return offers
+        if not discounted:
+            return []
+        details = await self._fetch_store_items(list(discounted), country)
+        deals = []
+        for app_id, price in discounted.items():
+            info = details.get(app_id)
+            option = info.best_purchase_option if info else None
+            deals.append(
+                SteamDeal(
+                    app_id=app_id,
+                    name=(info.name.strip() if info else "") or f"Steam app {app_id}",
+                    price=price,
+                    ends_at=option.discount_end(price) if option else None,
+                )
+            )
+        return deals
 
-    @staticmethod
-    def _offer(entry: _PriceEntry) -> SteamOffer | None:
-        if not entry.success or not isinstance(entry.data, _PriceData):
-            return None
-        if entry.data.price_overview is None:
-            return None
-        return SteamOffer(price=entry.data.price_overview)
-
-    async def _fetch_names(self, app_ids: list[int], country: str) -> dict[int, str]:
+    async def _fetch_store_items(
+        self, app_ids: list[int], country: str
+    ) -> dict[int, _StoreItem]:
         request = {
             "ids": [{"appid": app_id} for app_id in app_ids],
             "context": {"country_code": country, "language": "english"},
         }
         query = urlencode({"input_json": json.dumps(request, separators=(",", ":"))})
-        result, data = await self._get_json(f"{_NAMES_URL}?{query}")
+        result, data = await self._get_json(f"{_STORE_ITEMS_URL}?{query}")
         if result != "1":
             raise ValueError(f"Unexpected Steam store result: {result}")
         items = _STORE_ITEMS.validate_python(data["response"]["store_items"])
-        return {item.id: item.name for item in items if item.name.strip()}
+        return {item.id: item for item in items}
 
     @staticmethod
     async def _get_json(url: str) -> tuple[str | None, dict]:

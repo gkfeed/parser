@@ -47,14 +47,11 @@ Create the feed through the API with an explicit `title`, `type`, and `url`.
 The default store country is `US`. Add `cc=DE` to the URL query to use the
 German store.
 
-The HTTP worker checks the wishlist and its prices every three hours. Any
-discount qualifies. The first check groups existing deals into one feed item.
-Later checks report new discounts and price drops where the discount increased
-by at least ten percentage points since the last alert. Removed games stop
-being tracked. An unavailable list keeps the last successful observation.
-Wishlist state is stored in the parser's Redis. Keep the `redis_data` volume
-across deployments. Deleting the volume or going 90 days without a successful
-check causes the next successful check to start with a new digest.
+The HTTP worker checks the wishlist every three hours and returns one item
+per active discount. The store price, discount and Steam's end time identify
+each offer. A later sale at the same price can create a new item when Steam
+reports a different end time. If Steam omits the end time, identical untimed
+offers are treated as the same deal. Failed checks follow the normal retry policy.
 
 Worker parser types are configured in `app/configs/workers.py`.
 
