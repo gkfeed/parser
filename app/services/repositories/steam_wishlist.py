@@ -23,15 +23,10 @@ _STATE_TTL_SECONDS = 90 * 24 * 60 * 60
 _INSERT_BATCH_SIZE = 250
 
 
-class _GameState(BaseModel):
-    offer: SteamOffer | None = None
-    last_alert: SteamPrice | None = None
-
-
 class _WishlistState(BaseModel):
     country: str
     observed_at: AwareDatetime
-    games: dict[int, _GameState]
+    discount_baselines: dict[int, SteamPrice]
     pending: list[Item] = Field(default_factory=list)
 
 
@@ -47,7 +42,7 @@ class SteamWishlistRepository(BaseRepository):
         if observation.country != wishlist.country:
             raise ValueError("Steam result country does not match the feed")
 
-        key = f"steam:wishlist:state:v1:{feed.id}"
+        key = f"steam:wishlist:state:v2:{feed.id}"
         saved = 0
         while True:
             async with self._redis.pipeline() as pipe:
@@ -114,38 +109,38 @@ def _next_state(
     observation: SteamWishlistObservation,
 ) -> _WishlistState:
     first_poll = previous is None or previous.country != observation.country
-    previous_games = previous.games if previous and not first_poll else {}
-    games, alerts = _update_games(previous_games, observation.offers)
+    baselines = previous.discount_baselines if previous and not first_poll else {}
+    baselines, alerts = _discount_changes(baselines, observation.offers)
     return _WishlistState(
         country=observation.country,
         observed_at=observation.observed_at,
-        games=games,
+        discount_baselines=baselines,
         pending=_discount_items(wishlist, observation.observed_at, alerts, first_poll),
     )
 
 
-def _update_games(
-    previous: dict[int, _GameState], offers: dict[int, SteamOffer | None]
-) -> tuple[dict[int, _GameState], dict[int, SteamOffer]]:
-    games = {}
-    alerts = {}
+def _discount_changes(
+    previous: dict[int, SteamPrice], offers: dict[int, SteamOffer | None]
+) -> tuple[dict[int, SteamPrice], dict[int, SteamOffer]]:
+    baselines: dict[int, SteamPrice] = {}
+    alerts: dict[int, SteamOffer] = {}
     for app_id, offer in offers.items():
-        last_alert = previous[app_id].last_alert if app_id in previous else None
+        baseline = previous.get(app_id)
         if offer is None:
-            games[app_id] = _GameState(last_alert=last_alert)
+            if baseline is not None:
+                baselines[app_id] = baseline
             continue
         price = offer.price
         if not price.discount_percent:
-            games[app_id] = _GameState(offer=offer)
             continue
-        if last_alert is not None and price.currency != last_alert.currency:
-            games[app_id] = _GameState(offer=offer, last_alert=price)
-            continue
-        if last_alert is None or _improved(price, last_alert):
+        if baseline is None or (
+            baseline.currency == price.currency and _improved(price, baseline)
+        ):
             alerts[app_id] = offer
-            last_alert = price
-        games[app_id] = _GameState(offer=offer, last_alert=last_alert)
-    return games, alerts
+            baselines[app_id] = price
+            continue
+        baselines[app_id] = baseline if baseline.currency == price.currency else price
+    return baselines, alerts
 
 
 def _improved(price: SteamPrice, last_alert: SteamPrice) -> bool:

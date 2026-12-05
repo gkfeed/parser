@@ -9,6 +9,7 @@ from app.extensions.parsers.base import BaseFeed
 from .anilibria import AnilibriaFeed
 from .author_today import AuthorTodayFeed
 from .dzen import DzenFeed
+from .epic_games import EpicFreeGamesFeed
 from .hltv import HltvFeed
 from .insolarance import InsolaranceFeed
 from .instagram import InstagramFeed
@@ -104,6 +105,7 @@ class Parser(Enum):
     PORNO365 = ParserConfig(ParserId.PORNO365, Porno365Feed)
     AUTHOR_TODAY = ParserConfig(ParserId.AUTHOR_TODAY, AuthorTodayFeed)
     SOUNDCLOUD = ParserConfig(ParserId.SOUNDCLOUD, SoundCloudFeed)
+    EPIC_FREE_GAMES = ParserConfig(ParserId.EPIC_FREE_GAMES, EpicFreeGamesFeed)
     STEAM_WISHLIST = ParserConfig(ParserId.STEAM_WISHLIST, SteamWishlistFeed)
 
 
