@@ -8,4 +8,4 @@ description: Use when adding a feed parser or subscription type.
 - Use stable item hashes and existing scheduling hooks. Keep routine parser additions out of the dispatcher, workers, Redis, and database.
 - Raise on failed requests or invalid responses. Return `[]` for confirmed empty feeds.
 - Add a live test with the shared `fetch_items` fixture (`indirect=True`). Run `make test-integration FILE=tests/parsers/test_<source>.py` and use `$parser-verification`.
-- Update the README on request. For frontend support, give the type ID and exact subscription URL.
+- Leave `README.md` unchanged when adding a parser.
