@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from app.core.parser_id import ParserId
@@ -17,7 +18,7 @@ async def test_wishlist_discount_lifecycle(
             type=ParserId.STEAM_WISHLIST,
         )
     )
-    end = datetime(2099, 1, 1, tzinfo=UTC)
+    poll_time = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
     price = SteamPrice(
         currency="EUR",
         initial=10000,
@@ -26,12 +27,18 @@ async def test_wishlist_discount_lifecycle(
         initial_formatted="100,00€",
         final_formatted="80,00€",
     )
-    first = SteamDeal(620, "Portal 2", price, end)
+    first = SteamDeal(620, "Portal 2", price, None)
     deals = [first]
+
+    class PollDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return poll_time.astimezone(tz)
 
     async def discounts(_store, _wishlist):
         return deals
 
+    monkeypatch.setattr("app.parsers.steam_wishlist.datetime", PollDateTime)
     monkeypatch.setattr(SteamStore, "discounts", discounts)
 
     async def poll():
@@ -41,9 +48,13 @@ async def test_wishlist_discount_lifecycle(
 
     assert len(await poll()) == 1
     assert await poll() == []
+    poll_time += timedelta(minutes=1)
+    deals[0] = replace(first, ends_at=poll_time + timedelta(days=7))
+    assert await poll() == []
     deals.clear()
     assert await poll() == []
-    deals.append(SteamDeal(620, "Portal 2", price, end + timedelta(days=14)))
+    poll_time += timedelta(days=3)
+    deals.append(first)
     assert len(await poll()) == 1
     assert await poll() == []
 

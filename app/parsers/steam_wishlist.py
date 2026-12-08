@@ -33,20 +33,12 @@ class SteamWishlistFeed(ItemsHashExtension):
 def _deal_item(deal: SteamDeal, country: str, now: datetime) -> Item:
     price = deal.price
     ends_at = deal.ends_at.astimezone(UTC).isoformat() if deal.ends_at else None
-    identity = json.dumps(
-        [
-            deal.app_id,
-            country,
-            price.currency,
-            price.initial,
-            price.final,
-            price.discount_percent,
-            ends_at,
-        ]
-    )
+    week_start = (now.date() - timedelta(days=now.weekday())).isoformat()
+    identity = json.dumps([deal.app_id, country, week_start])
+    # The repository also deduplicates stored items by title, link, and text.
     text = (
         f"{escape(price.final_formatted)} ({price.currency}), "
-        f"was {escape(price.initial_formatted)} · {country}"
+        f"was {escape(price.initial_formatted)} · {country} · Week of {week_start} UTC"
     )
     if ends_at:
         text += f" · Ends {ends_at}"
