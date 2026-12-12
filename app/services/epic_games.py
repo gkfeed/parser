@@ -84,6 +84,7 @@ class PromotionsResponse(BaseModel):
     offers: list[Offer] = Field(
         validation_alias=AliasPath("data", "Catalog", "searchStore", "elements")
     )
+    errors: list[dict[str, object]] = Field(default_factory=list)
 
 
 class EpicGamesClient:
@@ -94,4 +95,7 @@ class EpicGamesClient:
 
     @staticmethod
     def parse(response: bytes) -> list[Offer]:
-        return PromotionsResponse.model_validate_json(response).offers
+        promotions = PromotionsResponse.model_validate_json(response)
+        if promotions.errors:
+            raise ValueError("Epic Games promotions response contains GraphQL errors")
+        return promotions.offers
