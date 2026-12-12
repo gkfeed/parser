@@ -130,6 +130,21 @@ orphaned containers from the old configuration. On the local host, use
 `docker compose up -d --remove-orphans worker_light worker_http` after stopping
 the old workers, then `make docker-browser-start` if browser processing is needed.
 
+### Redis cache expiry
+
+New temporary cache writes set the same Redis expiry on the value and its
+`__timestamp` key. A zero duration deletes both keys. Entries written by older
+workers still use their stored timestamp for cache reads and can stay on disk
+after that timestamp passes. The next temporary write for an ID replaces both
+keys and sets their TTL.
+
+If old entries need cleanup, wait until all workers use the TTL-aware version.
+Use `SCAN` to inventory `*__timestamp` keys and identify confirmed temporary
+cache pairs whose stored deadline has passed and whose keys have no TTL. Leave
+active entries in place, including Instagram cooldowns and backoff history.
+Remove only confirmed expired pairs, with a Redis transaction that watches and
+rechecks both keys before deletion so a concurrent refresh survives.
+
 ### Database configuration
 
 Set `DB_URL` in the parser's local `.env` to the externally managed PostgreSQL
