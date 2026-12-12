@@ -1,15 +1,20 @@
 import structlog
 
+from app.configs.env import GKUPLOAD_URL, UPLOADS_JWT_SECRET
 from app.services.catbox import CatboxUploader
+from app.services.gkupload import GkUploadUploader
 from app.services.litterbox import LitterboxUploader
-from app.services.tempfile import TempFileUploader
 from app.utils.logging import url_log_fields
 
 logger = structlog.get_logger(__name__)
 
 
 class FallbackUploader:
-    uploaders = (CatboxUploader, TempFileUploader, LitterboxUploader)
+    uploaders = (
+        (GkUploadUploader, CatboxUploader, LitterboxUploader)
+        if GKUPLOAD_URL and UPLOADS_JWT_SECRET
+        else (CatboxUploader, LitterboxUploader)
+    )
 
     @classmethod
     async def upload_with_url(cls, url: str) -> str | None:
