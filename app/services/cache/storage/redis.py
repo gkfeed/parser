@@ -1,6 +1,6 @@
 import pickle
-from datetime import UTC, datetime
 from math import ceil
+from time import time
 from typing import Any, cast
 
 import redis
@@ -25,20 +25,16 @@ class RedisStorage(BaseStorage):
 
     def get_many(self, *ids: str) -> list[Any] | None:
         values = cast(list[bytes | None], self.__client.mget(ids))
-        result = []
-        for value in values:
-            if value is None:
-                return None
-            result.append(pickle.loads(value))
-        return result
+        if None in values:
+            return None
+        return [pickle.loads(value) for value in cast(list[bytes], values)]
 
-    def set_many(self, values: dict[str, Any], *, expire_at: datetime) -> None:
-        if expire_at <= datetime.now(UTC):
+    def set_many(self, values: dict[str, Any], *, expire_at: float) -> None:
+        if expire_at <= time():
             self.__client.delete(*values)
             return
 
-        # Both keys get the same deadline, even when EXEC crosses a millisecond.
-        deadline = ceil(expire_at.timestamp() * 1_000)
+        deadline = ceil(expire_at * 1_000)
         with self.__client.pipeline(transaction=True) as transaction:
             for id, data in values.items():
                 transaction.set(id, pickle.dumps(data), pxat=deadline)

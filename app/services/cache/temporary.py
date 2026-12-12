@@ -7,14 +7,14 @@ _T = TypeVar("_T")
 
 
 class InvalidCache(Exception):
-    """The temporary cache entry is missing or expired."""
+    """Cache by this id isn't accesseble"""
 
 
 class TemporaryCacheService(CacheService[_T]):
     def set_with_expiry(self, id: str, data: _T, storage_time: timedelta) -> None:
-        expire_at = datetime.now(UTC) + storage_time
+        expire_at = (datetime.now(UTC) + storage_time).timestamp()
         self._storage.set_many(
-            {f"{id}__timestamp": expire_at.timestamp(), id: data}, expire_at=expire_at
+            {f"{id}__timestamp": expire_at, id: data}, expire_at=expire_at
         )
 
     def get(self, id: str) -> _T:
@@ -28,10 +28,11 @@ class TemporaryCacheService(CacheService[_T]):
 
     def has_valid_cache(self, id: str) -> bool:
         try:
-            self.get(id)
-        except InvalidCache:
+            expired_timestamp = self._storage.get(f"{id}__timestamp")
+        except ValueError:
             return False
-        return True
+
+        return datetime.now(UTC).timestamp() < expired_timestamp
 
     def get_expiry(self, id: str) -> datetime | None:
         try:

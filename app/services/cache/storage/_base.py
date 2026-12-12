@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from datetime import datetime
 from typing import Any
 
 
@@ -19,6 +18,6 @@ class BaseStorage(ABC):
         except ValueError:
             return None
 
-    def set_many(self, values: dict[str, Any], *, expire_at: datetime) -> None:
+    def set_many(self, values: dict[str, Any], *, expire_at: float) -> None:
         for id, data in values.items():
             self.set(id, data)

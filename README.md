@@ -127,18 +127,12 @@ the old workers, then `make docker-browser-start` if browser processing is neede
 
 ### Redis cache expiry
 
-New temporary cache writes set the same Redis expiry on the value and its
-`__timestamp` key. A zero duration deletes both keys. Entries written by older
-workers still use their stored timestamp for cache reads and can stay on disk
-after that timestamp passes. The next temporary write for an ID replaces both
-keys and sets their TTL.
-
-If old entries need cleanup, wait until all workers use the TTL-aware version.
-Use `SCAN` to inventory `*__timestamp` keys and identify confirmed temporary
-cache pairs whose stored deadline has passed and whose keys have no TTL. Leave
-active entries in place, including Instagram cooldowns and backoff history.
-Remove only confirmed expired pairs, with a Redis transaction that watches and
-rechecks both keys before deletion so a concurrent refresh survives.
+Legacy temporary entries keep their `__timestamp` deadline and gain a Redis
+TTL on the next temporary write. Expired legacy pairs can remain on disk.
+After all workers update, use `SCAN` to find legacy `*__timestamp` keys if
+cleanup is needed. `WATCH` both keys, confirm they have no TTL and the stored
+deadline has passed, then delete the pair in `MULTI` / `EXEC`. A concurrent write
+aborts the deletion. Keep active entries, including Instagram cooldowns and backoff.
 
 ### Database configuration
 
