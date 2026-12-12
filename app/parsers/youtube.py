@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 import structlog
@@ -9,6 +9,7 @@ from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemLinkHashExtension
 from app.serializers.feed import Item
 from app.services.youtube import YoutubePublishDateService
+from app.services.youtube.search import is_youtube_search_url, search_videos
 from app.services.ytdlp import (
     BaseExtractionMode,
     ChannelExtractionMode,
@@ -44,6 +45,13 @@ class YoutubeFeed(ItemLinkHashExtension, _BaseYoutubeFeed):
     worker_kind = WorkerKind.LIGHT
 
     async def _parse_items(self) -> list[Item]:
+        if is_youtube_search_url(self.feed.url):
+            started_at = datetime.now(UTC)
+            items = await search_videos(self.feed.url, started_at)
+            self.poll_started_at = started_at
+            self.retry_at = started_at + timedelta(hours=3)
+            return items
+
         videos_url = self._get_target_url()
         extraction_mode = self._choose_extraction_mode(self.feed.url)
         max_items = 5

@@ -1,7 +1,8 @@
+from datetime import UTC, datetime
 from itertools import batched
 
 import structlog
-from sqlalchemy import column, select, tuple_, values
+from sqlalchemy import column, func, select, tuple_, values
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import Item as _Item
@@ -11,6 +12,8 @@ from app.serializers.feed import Feed, Item
 from ._base import BaseRepository
 
 logger = structlog.get_logger(__name__)
+_YOUTUBE_SEARCH_BASELINE = "youtube-search:baseline:"
+_YOUTUBE_SEARCH_LOCK_NAMESPACE = 0x595453
 
 
 class ItemsRepository(BaseRepository):
@@ -24,8 +27,18 @@ class ItemsRepository(BaseRepository):
             )
             return [self._serialize_item(i) for i in result.scalars().all()]
 
-    async def add_items_to_feed(self, feed: Feed, items: list[Item]) -> list[Item]:
+    async def add_items_to_feed(
+        self,
+        feed: Feed,
+        items: list[Item],
+        *,
+        youtube_search_started_at: datetime | None = None,
+    ) -> list[Item]:
         async with self._session_factory() as session, session.begin():
+            if youtube_search_started_at is not None:
+                items = await self._initialize_or_filter_youtube_search(
+                    session, feed.id, items, youtube_search_started_at
+                )
             unseen_items = await self._skip_known_hashes(session, feed.id, items)
             new_rows = await self._new_item_rows(session, feed.id, unseen_items)
             session.add_all(new_rows)
@@ -45,6 +58,42 @@ class ItemsRepository(BaseRepository):
         )
         # Return items that passed the hash check, even if their row already exists.
         return unseen_items
+
+    async def _initialize_or_filter_youtube_search(
+        self,
+        session: AsyncSession,
+        feed_id: int,
+        items: list[Item],
+        started_at: datetime,
+    ) -> list[Item]:
+        if any(not item.hash for item in items):
+            raise ValueError("YouTube search results require video hashes")
+
+        # Serialize first-poll initialization and later hash claims through commit.
+        await session.execute(
+            select(func.pg_advisory_xact_lock(_YOUTUBE_SEARCH_LOCK_NAMESPACE, feed_id))
+        )
+        marker = await session.scalar(
+            select(ItemHash.hash).where(
+                ItemHash.feed_id == feed_id,
+                ItemHash.hash.startswith(_YOUTUBE_SEARCH_BASELINE),
+            )
+        )
+        if marker is not None:
+            baseline = datetime.fromisoformat(
+                marker.removeprefix(_YOUTUBE_SEARCH_BASELINE)
+            )
+            return [item for item in items if item.date > baseline]
+
+        unseen = await self._skip_known_hashes(session, feed_id, items)
+        session.add_all(ItemHash(hash=item.hash, feed_id=feed_id) for item in unseen)
+        session.add(
+            ItemHash(
+                hash=_YOUTUBE_SEARCH_BASELINE + started_at.astimezone(UTC).isoformat(),
+                feed_id=feed_id,
+            )
+        )
+        return []
 
     async def _skip_known_hashes(
         self, session: AsyncSession, feed_id: int, items: list[Item]
