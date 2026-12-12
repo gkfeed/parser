@@ -1,4 +1,6 @@
 import pickle
+from math import ceil
+from time import time
 from typing import Any, cast
 
 import redis
@@ -20,3 +22,20 @@ class RedisStorage(BaseStorage):
 
     def set(self, id: str, data: Any) -> None:
         self.__client.set(id, pickle.dumps(data))
+
+    def get_many(self, *ids: str) -> list[Any] | None:
+        values = cast(list[bytes | None], self.__client.mget(ids))
+        if None in values:
+            return None
+        return [pickle.loads(value) for value in cast(list[bytes], values)]
+
+    def set_many(self, values: dict[str, Any], *, expire_at: float) -> None:
+        if expire_at <= time():
+            self.__client.delete(*values)
+            return
+
+        deadline = ceil(expire_at * 1_000)
+        with self.__client.pipeline(transaction=True) as transaction:
+            for id, data in values.items():
+                transaction.set(id, pickle.dumps(data), pxat=deadline)
+            transaction.execute()

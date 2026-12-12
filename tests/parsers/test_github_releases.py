@@ -1,15 +1,19 @@
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from datetime import UTC
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
-from app.parsers.web import WebFeed
+from app.core.parsers import create_parser
+from app.parsers.github import GithubFeed
 from app.serializers.feed import Feed
-from app.services.rss import RSSParser
+from app.services.http import HttpService
 
-pytestmark = pytest.mark.integration
+from . import fetch_items  # noqa
 
+REPOSITORIES = ("yt-dlp/yt-dlp", "astral-sh/uv")
 ATOM = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+<id>tag:github.com,2008:Repository/1/releases</id>
 <entry><id>tag:github.com,2008:Repository/1/v1</id>
 <title>Version 1</title><link rel="self" href="https://example.com/feed"/>
 <link rel="alternate" href="https://github.com/example/project/releases/tag/v1"/>
@@ -19,67 +23,55 @@ ATOM = b"""<feed xmlns="http://www.w3.org/2005/Atom">
 </entry></feed>"""
 
 
-@pytest.fixture
-def atom_server():
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            body = (
-                ATOM.replace(b"Release &amp;amp; notes", b"Edited notes")
-                if self.path == "/edited"
-                else ATOM
-            )
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format, *args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
-
-
-async def test_atom_release_content_dates_and_identity(atom_server):
-    original = RSSParser.items_from_feed(
-        await RSSParser.parse_feed(atom_server, atom=True)
-    )
-    edited = RSSParser.items_from_feed(
-        await RSSParser.parse_feed(atom_server + "/edited", atom=True)
-    )
-    parser = WebFeed(Feed(id=1, title="Releases", type="web", url=atom_server), {})
-    original = await parser.apply_hashes(original)
-    edited = await parser.apply_hashes(edited)
-    assert original[0].title == "Version 1"
-    assert original[0].link == "https://github.com/example/project/releases/tag/v1"
-    assert original[0].text == "<p>Release &amp; notes</p>"
-    assert original[0].date.isoformat() == "2026-10-22T08:00:00+00:00"
-    assert original[0].hash == edited[0].hash
-    assert original[0].text != edited[0].text
-
-
 @pytest.mark.parametrize(
-    "url",
+    "fetch_items",
     [
-        "https://github.com/yt-dlp/yt-dlp",
-        "https://github.com/yt-dlp/yt-dlp/releases.atom",
-        "https://github.com/astral-sh/uv/releases",
+        {"type": "github", "parser": GithubFeed, "url": f"https://github.com/{repo}/"}
+        for repo in REPOSITORIES
     ],
+    indirect=True,
 )
-async def test_public_github_releases(url):
-    parser = WebFeed(Feed(id=1, title="Releases", type="web", url=url), {})
-    items = await parser.apply_hashes(await parser.items)
-    assert items
+async def test_public_github_releases(fetch_items):  # noqa: F811
+    assert fetch_items
     assert all(
-        item.title and item.link and item.guid and item.hash and item.date
-        for item in items
+        item.title and item.guid and item.date.tzinfo == UTC for item in fetch_items
     )
-    assert all("/releases/tag/" in item.link for item in items)
-    assert any(item.text for item in items)
-    assert len({item.hash for item in items}) == len(items)
+    assert all("/releases/tag/" in item.link for item in fetch_items)
+    assert any("<p>" in item.text for item in fetch_items)
+
+
+@pytest.mark.integration
+async def test_edited_release_keeps_its_identity(monkeypatch):
+    responses = iter([ATOM, ATOM.replace(b"Release &amp;amp; notes", b"Edited notes")])
+
+    async def get_release(_request):
+        return web.Response(body=next(responses), content_type="application/atom+xml")
+
+    app = web.Application()
+    app.router.add_get("/example/project/releases.atom", get_release)
+    get_response = HttpService.get_response
+    async with TestServer(app) as server:
+
+        async def route_to_server(url: str):
+            return await get_response(
+                str(server.make_url(url.removeprefix("https://github.com")))
+            )
+
+        monkeypatch.setattr(HttpService, "get_response", route_to_server)
+        parser = create_parser(
+            Feed(
+                id=1,
+                title="Releases",
+                type="github",
+                url="https://github.com/example/project",
+            )
+        )
+        (original,) = await parser.items
+        (edited,) = await parser.items
+
+    assert original.title == "Version 1"
+    assert original.link == "https://github.com/example/project/releases/tag/v1"
+    assert original.text == "<p>Release &amp; notes</p>"
+    assert original.date.isoformat() == "2026-10-22T08:00:00+00:00"
+    assert edited.text != original.text
+    assert original.hash and original.hash == edited.hash
