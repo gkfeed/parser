@@ -10,6 +10,7 @@ from .anilibria import AnilibriaFeed
 from .author_today import AuthorTodayFeed
 from .dzen import DzenFeed
 from .epic_games import EpicFreeGamesFeed
+from .github import GithubFeed
 from .hltv import HltvFeed
 from .insolarance import InsolaranceFeed
 from .instagram import InstagramFeed
@@ -71,6 +72,7 @@ class ParserConfig:
 
 class Parser(Enum):
     WEB = ParserConfig(ParserId.WEB, WebFeed)
+    GITHUB = ParserConfig(ParserId.GITHUB, GithubFeed)
     TELEGRAM = ParserConfig(ParserId.TELEGRAM, TelegramFeed)
     TIKTOK = ParserConfig(ParserId.TIKTOK, TikTokFeed)
     KINOGO = ParserConfig(ParserId.KINOGO, KinogoFeed)
