@@ -42,6 +42,7 @@ class ParserId(StrEnum):
     SOUNDCLOUD = "soundcloud"
     EPIC_FREE_GAMES = "epic:freegames"
     STEAM_WISHLIST = "steam:wishlist"
+    GOG_FREE = "gog:free"
 
     @property
     def task_name(self) -> str:

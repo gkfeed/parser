@@ -11,6 +11,7 @@ from .author_today import AuthorTodayFeed
 from .dzen import DzenFeed
 from .epic_games import EpicFreeGamesFeed
 from .github import GithubFeed
+from .gog import GogFreeFeed
 from .hltv import HltvFeed
 from .insolarance import InsolaranceFeed
 from .instagram import InstagramFeed
@@ -109,6 +110,7 @@ class Parser(Enum):
     SOUNDCLOUD = ParserConfig(ParserId.SOUNDCLOUD, SoundCloudFeed)
     EPIC_FREE_GAMES = ParserConfig(ParserId.EPIC_FREE_GAMES, EpicFreeGamesFeed)
     STEAM_WISHLIST = ParserConfig(ParserId.STEAM_WISHLIST, SteamWishlistFeed)
+    GOG_FREE = ParserConfig(ParserId.GOG_FREE, GogFreeFeed)
 
 
 # NOTE: inconsistent api
