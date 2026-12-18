@@ -9,8 +9,7 @@ from app.utils.datetime import constant_datetime
 
 
 class GogFreeFeed(HttpParserExtension):
-    _cache_storage_time = timedelta(minutes=30)
-    _cache_storage_time_if_success = _cache_storage_time
+    empty_result_delay = success_result_delay = timedelta(minutes=30)
 
     @override
     async def _parse_items(self) -> list[Item]:

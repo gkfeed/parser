@@ -5,6 +5,8 @@ class ParserId(StrEnum):
     """Parser identifiers shared by storage, feed payloads, and task routing."""
 
     WEB = "web"
+    GITHUB = "github"
+    TELEGRAM = "telegram"
     TIKTOK = "tiktok"
     KINOGO = "kinogo"
     TWITCH = "twitch"
@@ -13,6 +15,7 @@ class ParserId(StrEnum):
     REDDIT = "reddit"
     VK = "vk"
     VKVIDEO = "vkvideo"
+    DZEN = "dzen"
     YT = "yt"
     RANOBE_ME = "ranobe.me"
     SPOTI = "spoti"
@@ -36,6 +39,9 @@ class ParserId(StrEnum):
     SASFLIX = "sasflix"
     PORNO365 = "porno365"
     AUTHOR_TODAY = "author.today"
+    SOUNDCLOUD = "soundcloud"
+    EPIC_FREE_GAMES = "epic:freegames"
+    STEAM_WISHLIST = "steam:wishlist"
     GOG_FREE = "gog:free"
 
     @property

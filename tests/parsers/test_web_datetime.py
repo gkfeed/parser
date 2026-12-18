@@ -17,8 +17,7 @@ async def test_web_feed_preserves_pub_date_instant(monkeypatch) -> None:
 
     monkeypatch.setattr(RSSParser, "parse_feed", parse_feed)
     parser = WebFeed(
-        Feed(id=1, title="Example", type="web", url="https://example.com/feed"),
-        {},
+        Feed(id=1, title="Example", type="web", url="https://example.com/feed")
     )
 
     items = await parser.items

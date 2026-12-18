@@ -1,5 +1,7 @@
+from itertools import batched
+
 import structlog
-from sqlalchemy import select
+from sqlalchemy import column, select, tuple_, values
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import Item as _Item
@@ -12,6 +14,9 @@ logger = structlog.get_logger(__name__)
 
 
 class ItemsRepository(BaseRepository):
+    # Three parameters per fallback identity, below SQLite's 999-variable limit.
+    _lookup_batch_size = 250
+
     async def get_all(self, feed: Feed) -> list[Item]:
         async with self._session_factory() as session:
             result = await session.execute(
@@ -20,69 +25,85 @@ class ItemsRepository(BaseRepository):
             return [self._serialize_item(i) for i in result.scalars().all()]
 
     async def add_items_to_feed(self, feed: Feed, items: list[Item]) -> list[Item]:
-        unseen_items = []
-        received = len(items)
-        inserted = 0
-        known_hash_skipped = 0
-        existing_item_skipped = 0
         async with self._session_factory() as session, session.begin():
-            for item in items:
-                if item.hash and await self._contains_hash(session, item.hash, feed.id):
-                    known_hash_skipped += 1
-                    logger.debug("item_skipped", reason="known_hash")
-                    continue
-
-                if not await self._check_if_exists(session, feed, item):
-                    self._create_item(session, feed, item)
-                    inserted += 1
-                else:
-                    existing_item_skipped += 1
-                    logger.debug("item_skipped", reason="existing_item")
-
-                if item.hash:
-                    session.add(ItemHash(hash=item.hash, feed_id=feed.id))
-                unseen_items.append(item)
+            unseen_items = await self._skip_known_hashes(session, feed.id, items)
+            new_rows = await self._new_item_rows(session, feed.id, unseen_items)
+            session.add_all(new_rows)
+            session.add_all(
+                ItemHash(hash=item.hash, feed_id=feed.id)
+                for item in unseen_items
+                if item.hash
+            )
 
         logger.info(
             "items_persisted",
-            received=received,
-            inserted=inserted,
-            known_hash_skipped=known_hash_skipped,
-            existing_item_skipped=existing_item_skipped,
+            received=len(items),
+            inserted=len(new_rows),
+            known_hash_skipped=len(items) - len(unseen_items),
+            existing_item_skipped=len(unseen_items) - len(new_rows),
             returned=len(unseen_items),
         )
+        # Return items that passed the hash check, even if their row already exists.
         return unseen_items
 
-    @staticmethod
-    async def _contains_hash(session: AsyncSession, hash: str, feed_id: int) -> bool:
-        stmt = select(ItemHash).where(
-            ItemHash.hash == hash, ItemHash.feed_id == feed_id
-        )
-        result = await session.execute(stmt)
-        return result.scalars().first() is not None
+    async def _skip_known_hashes(
+        self, session: AsyncSession, feed_id: int, items: list[Item]
+    ) -> list[Item]:
+        hashes = dict.fromkeys(item.hash for item in items if item.hash)
+        known_hashes: set[str] = set()
+        for batch in batched(hashes, self._lookup_batch_size):
+            result = await session.scalars(
+                select(ItemHash.hash).where(
+                    ItemHash.feed_id == feed_id, ItemHash.hash.in_(batch)
+                )
+            )
+            known_hashes.update(result)
 
-    @staticmethod
-    async def _check_if_exists(session: AsyncSession, feed: Feed, item: Item) -> bool:
+        unseen_items = []
+        for item in items:
+            if item.hash and item.hash in known_hashes:
+                logger.debug("item_skipped", reason="known_hash")
+                continue
+            if item.hash:
+                known_hashes.add(item.hash)
+            unseen_items.append(item)
+        return unseen_items
+
+    async def _new_item_rows(
+        self, session: AsyncSession, feed_id: int, items: list[Item]
+    ) -> list[_Item]:
         # Omitting date from the fallback identity is intentional.
-        stmt = select(_Item).where(
-            _Item.feed_id == feed.id,
-            _Item.title == item.title,
-            _Item.link == item.link,
-            _Item.text == item.text,
-        )
-        existing = (await session.execute(stmt)).scalars().first()
-        return existing is not None
+        identities = dict.fromkeys((item.title, item.link, item.text) for item in items)
+        existing: set[tuple[str, str, str]] = set()
+        for batch in batched(identities, self._lookup_batch_size):
+            candidates = values(column("title"), column("link"), column("text")).data(
+                list(batch)
+            )
+            result = await session.execute(
+                select(_Item.title, _Item.link, _Item.text).where(
+                    _Item.feed_id == feed_id,
+                    tuple_(_Item.title, _Item.link, _Item.text).in_(candidates),
+                )
+            )
+            existing.update((title, link, text) for title, link, text in result)
 
-    @staticmethod
-    def _create_item(session: AsyncSession, feed: Feed, item: Item) -> None:
-        new_item = _Item(
-            feed_id=feed.id,
-            title=item.title,
-            text=item.text,
-            date=item.date,
-            link=item.link,
-        )
-        session.add(new_item)
+        new_rows = []
+        for item in items:
+            identity = (item.title, item.link, item.text)
+            if identity in existing:
+                logger.debug("item_skipped", reason="existing_item")
+                continue
+            existing.add(identity)
+            new_rows.append(
+                _Item(
+                    feed_id=feed_id,
+                    title=item.title,
+                    text=item.text,
+                    date=item.date,
+                    link=item.link,
+                )
+            )
+        return new_rows
 
     @staticmethod
     def _serialize_item(model_item: _Item) -> Item:

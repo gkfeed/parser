@@ -2,6 +2,7 @@ from datetime import timedelta
 
 import structlog
 
+from app.services.cache.temporary import InvalidCache
 from app.services.cache.use_temporary import UseTemporaryCacheServiceExtension
 from app.workers.youtube import extract_info
 
@@ -22,8 +23,11 @@ class YtdlpInfoExtractor(UseTemporaryCacheServiceExtension):
             raise ValueError("max_videos must be greater than zero")
 
         cache_id = f"{videos_url}::{type(extraction_mode).__qualname__}::{max_videos}"
-        if cls.cache.has_valid_cache(cache_id):
+        try:
             cached_info = cls.cache.get(cache_id)
+        except InvalidCache:
+            cached_info = None
+        if cached_info is not None:
             cached_entries = cached_info.get("entries")
             if cls._can_cache_entries(cached_entries):
                 logger.info(

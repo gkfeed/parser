@@ -24,7 +24,7 @@ async def test_porno365_feed(fetch_items):  # noqa: F811
 
 async def test_porno365_hash_uses_link_only():
     feed = Feed(id=1, title="porno365", type="porno365", url="http://i.porno365.broker")
-    parser = Porno365Feed(feed, {})
+    parser = Porno365Feed(feed)
     item = Item(
         title="title",
         text="text",

@@ -63,7 +63,7 @@ async def test_invalid_cached_page_is_replaced_and_valid_page_reused(
 ):
     base_url, requests = page_server
     url = base_url + "/valid"
-    parser = parser_type(Feed(id=1, title="Page", type=feed_type, url=url), {})
+    parser = parser_type(Feed(id=1, title="Page", type=feed_type, url=url))
     parser.cache.set_with_expiry(url, cached_html, timedelta(hours=1))
 
     html = await parser.get_html(url)
@@ -87,7 +87,7 @@ async def test_rezka_retries_only_transient_pages_without_caching(
 ):
     base_url, requests = page_server
     url = base_url + path
-    parser = RezkaFeed(Feed(id=1, title="Page", type="rezka", url=url), {})
+    parser = RezkaFeed(Feed(id=1, title="Page", type="rezka", url=url))
     parser.cache.set_with_expiry(url, ANUBIS_CHALLENGE, timedelta(hours=1))
 
     with pytest.raises(FeedUnavailable) as raised:

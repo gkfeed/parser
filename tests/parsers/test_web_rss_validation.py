@@ -63,7 +63,7 @@ def rss_server():
 
 
 def web_feed(url: str) -> WebFeed:
-    return WebFeed(Feed(id=89, title="RSS", type="web", url=url), {})
+    return WebFeed(Feed(id=89, title="RSS", type="web", url=url))
 
 
 @pytest.mark.parametrize("path", ["/valid", "/utf16"])

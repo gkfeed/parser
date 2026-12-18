@@ -2,10 +2,10 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from http import HTTPMethod
 
 import aiohttp
-from aiohttp.client_exceptions import ClientConnectorError, ClientError, InvalidURL
+from aiohttp.client_exceptions import ClientError
 
 _headers = {
     "User-Agent": (
@@ -20,11 +20,9 @@ _connector: ContextVar[aiohttp.BaseConnector | None] = ContextVar(
 )
 
 
-def _session(**kwargs: Any) -> aiohttp.ClientSession:
+def _session() -> aiohttp.ClientSession:
     connector = _connector.get()
-    return aiohttp.ClientSession(
-        connector=connector, connector_owner=connector is None, **kwargs
-    )
+    return aiohttp.ClientSession(connector=connector, connector_owner=connector is None)
 
 
 class HttpRequestError(Exception):
@@ -58,6 +56,34 @@ class HttpService:
                 _connector.reset(token)
 
     @classmethod
+    @asynccontextmanager
+    async def _request(
+        cls,
+        method: HTTPMethod,
+        url: str,
+        *,
+        headers: dict | None,
+        data: dict | None = None,
+        json: dict | None = None,
+        raise_for_status: bool = True,
+    ) -> AsyncGenerator[aiohttp.ClientResponse]:
+        try:
+            async with (
+                _session() as session,
+                session.request(
+                    method,
+                    url,
+                    headers=headers,
+                    data=data,
+                    json=json,
+                    raise_for_status=raise_for_status,
+                ) as response,
+            ):
+                yield response
+        except (ClientError, TimeoutError) as exc:
+            raise HttpRequestError(status=getattr(exc, "status", None)) from exc
+
+    @classmethod
     async def get(cls, url: str, headers: dict = headers) -> bytes:
         status, content = await cls.get_with_status(url, headers=headers)
         if status >= 400:
@@ -77,74 +103,71 @@ class HttpService:
     async def get_response(
         cls, url: str, headers: dict = headers, max_bytes: int | None = None
     ) -> HttpResponse:
-        async with _session() as session:
-            try:
-                async with session.get(url, headers=headers) as response:
-                    if max_bytes is None:
-                        content = await response.read()
-                    else:
-                        body = bytearray()
-                        async for chunk in response.content.iter_chunked(65536):
-                            body.extend(chunk)
-                            if len(body) > max_bytes:
-                                raise HttpRequestError(
-                                    "HTTP response exceeds size limit"
-                                )
-                        content = bytes(body)
-                    return HttpResponse(
-                        response.status,
-                        content,
-                        {key.lower(): value for key, value in response.headers.items()},
-                        url=str(response.url),
-                        redirect_statuses=tuple(hop.status for hop in response.history),
-                    )
-            except (ClientError, TimeoutError) as exc:
-                raise HttpRequestError(status=getattr(exc, "status", None)) from exc
+        async with cls._request(
+            HTTPMethod.GET, url, headers=headers, raise_for_status=False
+        ) as response:
+            content = await cls._read_content(response, max_bytes)
+            return HttpResponse(
+                response.status,
+                content,
+                {key.lower(): value for key, value in response.headers.items()},
+                url=str(response.url),
+                redirect_statuses=tuple(hop.status for hop in response.history),
+            )
+
+    @staticmethod
+    async def _read_content(
+        response: aiohttp.ClientResponse, max_bytes: int | None
+    ) -> bytes:
+        if max_bytes is None:
+            return await response.read()
+        body = bytearray()
+        async for chunk in response.content.iter_chunked(65536):
+            body.extend(chunk)
+            if len(body) > max_bytes:
+                raise HttpRequestError("HTTP response exceeds size limit")
+        return bytes(body)
 
     @classmethod
     async def post(cls, url: str, body: dict, headers: dict | None = headers) -> bytes:
-        async with _session(conn_timeout=None) as session:
-            try:
-                async with session.post(url, data=body, headers=headers) as response:
-                    return await response.content.read()
-            except ClientConnectorError:
-                raise HttpRequestError
+        async with cls._request(
+            HTTPMethod.POST, url, headers=headers, data=body
+        ) as response:
+            return await response.read()
 
     @classmethod
     async def delete(cls, url: str, headers: dict = headers) -> bytes:
-        async with _session(conn_timeout=None) as session:
-            try:
-                async with session.delete(url, headers=headers) as response:
-                    return await response.content.read()
-            except ClientError:
-                raise HttpRequestError
+        async with cls._request(HTTPMethod.DELETE, url, headers=headers) as response:
+            return await response.read()
 
     @classmethod
-    async def get_json(cls, url: str, headers: dict = headers) -> dict:
-        async with _session(conn_timeout=None) as session:
-            try:
-                async with session.get(url, headers=headers) as response:
-                    return await response.json()
-            except ClientError:
-                raise HttpRequestError
+    async def get_json(
+        cls,
+        url: str,
+        headers: dict = headers,
+        *,
+        content_type: str | None = "application/json",
+        expected_status: int | None = None,
+    ) -> dict:
+        async with cls._request(HTTPMethod.GET, url, headers=headers) as response:
+            if expected_status is not None and response.status != expected_status:
+                raise HttpRequestError(
+                    f"Unexpected HTTP status {response.status}", status=response.status
+                )
+            return await response.json(content_type=content_type)
 
     @classmethod
     async def post_json(
         cls, url: str, json: dict, headers: dict | None = headers
     ) -> dict:
-        async with _session(conn_timeout=None) as session:
-            try:
-                async with session.post(url, json=json, headers=headers) as response:
-                    response.raise_for_status()
-                    return await response.json()
-            except (ClientError, TimeoutError) as exc:
-                raise HttpRequestError(status=getattr(exc, "status", None)) from exc
+        async with cls._request(
+            HTTPMethod.POST, url, headers=headers, json=json
+        ) as response:
+            return await response.json()
 
     @classmethod
     async def get_status(cls, url: str, headers: dict | None = headers) -> int:
-        async with _session(conn_timeout=None) as session:
-            try:
-                async with session.get(url, headers=headers) as response:
-                    return response.status
-            except (ClientConnectorError, InvalidURL):
-                raise HttpRequestError
+        async with cls._request(
+            HTTPMethod.GET, url, headers=headers, raise_for_status=False
+        ) as response:
+            return response.status

@@ -4,6 +4,7 @@ from typing import ClassVar
 
 from bs4 import BeautifulSoup
 
+from app.services.cache.temporary import InvalidCache
 from app.services.cache.use_temporary import (
     UseTemporaryCacheServiceExtension,
 )
@@ -25,8 +26,11 @@ class HttpParserExtension(_BaseFeed, UseTemporaryCacheServiceExtension[bytes], A
     _http_run_in_queue = False
 
     async def get_html(self, url: str) -> bytes:
-        if self.cache.has_valid_cache(url):
+        try:
             html = self.cache.get(url)
+        except InvalidCache:
+            html = None
+        if html is not None:
             try:
                 self._validate_html(url, html)
             except (FeedUnavailable, ValueError):
