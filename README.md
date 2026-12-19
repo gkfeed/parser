@@ -23,6 +23,16 @@ compatible migrations and exits with status 1 if the registry is missing,
 unreadable, or too old. It never applies migrations or repairs the schema.
 Use a database identity with the `gkfeed_parser` role provisioned by infra.
 
+### Subscription poll notifications
+
+The dispatcher can record failure and recovery events independently of
+publications. Set `FEED_POLL_NOTIFICATIONS=true` on all dispatcher instances
+only after applying the infra migration described in the
+[poll event contract](docs/feed-poll-events.md). The setting defaults to off.
+With it enabled, the schema check also verifies that the poll state and event
+tables are readable. The API and notification consumer need separate changes
+before users receive messages.
+
 ## Environment Variables
 
 The application requires several environment variables to be set (typically in a `.env` file).

@@ -29,9 +29,13 @@ class BrokerNoWorker(BrokerError):
         super().__init__(f"Task has not been claimed: task_id={task_id}")
 
 
-class BrokerFeedUnavailable(BrokerError):
+class BrokerTaskFinished(BrokerError):
+    """The broker task cannot supply a different result on retry."""
+
+
+class BrokerFeedUnavailable(BrokerTaskFinished):
     def __init__(self, reason: str, retry_at: datetime | None):
-        super().__init__(f"Feed unavailable: {reason}")
+        super().__init__("Feed unavailable")
         self.reason = reason
         self.retry_at = retry_at
 
@@ -59,39 +63,52 @@ class BrokerService:
             if task_key:
                 self._active_tasks[task_key] = task_id
 
+        try:
+            result = await self.wait_for_result(task_id, timeout)
+        except BrokerTaskFinished:
+            if task_key:
+                self._active_tasks.pop(task_key, None)
+            raise
+        if task_key:
+            self._active_tasks.pop(task_key, None)
+        return result
+
+    async def wait_for_result(self, task_id: str, timeout: int) -> Any:
         with bound_contextvars(task_id=task_id):
             logger.info("broker_task_queued")
-            start_time = asyncio.get_event_loop().time()
-            while True:
-                result_data = await self.get_task_data(task_id)
-                status = result_data.get("status")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            result_data = await self.get_task_data(task_id)
+            status = result_data.get("status")
+            if status == "completed":
+                return result_data.get("result")
+            if status == "failed":
+                raise self._task_failure(task_id, result_data.get("result"))
+            if status in {"cancelled", "canceled"}:
+                raise BrokerTaskFinished(f"Task cancelled: task_id={task_id}")
+            if loop.time() >= deadline:
+                break
+            await asyncio.sleep(1)
 
-                if status == "completed":
-                    if task_key:
-                        self._active_tasks.pop(task_key, None)
-                    return result_data.get("result")
-                if status == "failed":
-                    if task_key:
-                        self._active_tasks.pop(task_key, None)
-                    result = result_data.get("result")
-                    failure = None
-                    if isinstance(result, str):
-                        try:
-                            failure = FeedFailure.model_validate_json(result)
-                        except ValidationError:
-                            pass
-                    if failure is not None:
-                        raise BrokerFeedUnavailable(failure.reason, failure.retry_at)
-                    raise BrokerError(f"Task failed: task_id={task_id}")
-                if asyncio.get_event_loop().time() - start_time > timeout:
-                    if status == "pending":
-                        raise BrokerNoWorker(task_id)
-                    await self.cancel_task(task_id)
-                    if task_key:
-                        self._active_tasks.pop(task_key, None)
-                    raise BrokerError(f"Timeout waiting for result: task_id={task_id}")
+        if status in {"pending", "queued"}:
+            raise BrokerNoWorker(task_id)
+        await self.cancel_task(task_id)
+        raise BrokerTaskFinished(f"Timeout waiting for result: task_id={task_id}")
 
-                await asyncio.sleep(1)
+    @staticmethod
+    def _task_failure(task_id: str, result: Any) -> BrokerTaskFinished:
+        # Older and current parser workers use this literal for parser exceptions.
+        if result == "failed":
+            return BrokerFeedUnavailable("parser_failed", None)
+        if isinstance(result, str):
+            try:
+                failure = FeedFailure.model_validate_json(result)
+            except ValidationError:
+                pass
+            else:
+                return BrokerFeedUnavailable(failure.reason, failure.retry_at)
+        return BrokerTaskFinished(f"Task failed: task_id={task_id}")
 
     async def cancel_task(self, task_id: str) -> None:
         try:
@@ -102,8 +119,10 @@ class BrokerService:
     async def get_task_data(self, task_id: str) -> dict:
         try:
             return await self.http.get_json(f"{self.broker_url}/result/{task_id}")
-        except HttpRequestError:
-            raise BrokerError("Failed to get task data from broker")
+        except HttpRequestError as exc:
+            if exc.status == 404:
+                raise BrokerTaskFinished(f"Task not found: task_id={task_id}") from exc
+            raise BrokerError("Failed to get task data from broker") from exc
 
     async def enqueue(self, func: str, args: Sequence[Any]) -> str:
         try:
