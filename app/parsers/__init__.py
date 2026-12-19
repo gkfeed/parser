@@ -33,6 +33,7 @@ from .shiki import ShikiFeed
 from .shiki_ongoing import ShikiOngoingFeed
 from .soundcloud import SoundCloudFeed
 from .spoti import SpotifyFeed, SpotifyPlaylistFeed
+from .steam_popular_new import SteamPopularNewFeed
 from .steam_wishlist import SteamWishlistFeed
 from .stories import InstagramStoriesFeed
 from .telegram import TelegramFeed
@@ -86,6 +87,7 @@ class Parser(Enum):
     VKVIDEO = ParserConfig(ParserId.VKVIDEO, VkVideoFeed)
     RUTUBE = ParserConfig(ParserId.RUTUBE, RutubeFeed)
     DZEN = ParserConfig(ParserId.DZEN, DzenFeed)
+    STEAM_POPULAR_NEW = ParserConfig(ParserId.STEAM_POPULAR_NEW, SteamPopularNewFeed)
     YT = ParserConfig(ParserId.YT, YoutubeFeed)
     RANOBE_ME = ParserConfig(ParserId.RANOBE_ME, RanobeMeFeed)
     SPOTI = ParserConfig(ParserId.SPOTI, SpotifyFeed)
