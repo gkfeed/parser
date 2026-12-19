@@ -15,6 +15,7 @@ class ParserId(StrEnum):
     REDDIT = "reddit"
     VK = "vk"
     VKVIDEO = "vkvideo"
+    RUTUBE = "rutube"
     DZEN = "dzen"
     YT = "yt"
     RANOBE_ME = "ranobe.me"
