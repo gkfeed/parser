@@ -1,40 +1,28 @@
-import re
 from html import escape
+from typing import override
 
 from app.extensions.parsers.hash import ItemLinkHashExtension
 from app.serializers.feed import Item
-from app.services.rutube import RutubeClient
+from app.services.rutube import channel_videos
 from app.utils.datetime import constant_datetime, parse_datetime
 
 
 class RutubeFeed(ItemLinkHashExtension):
+    @override
     async def _parse_items(self) -> list[Item]:
-        videos = await RutubeClient(self.feed.url).videos()
         items: dict[str, Item] = {}
-        for video in videos:
-            video_id = video.get("id")
-            title = video.get("title")
-            if not isinstance(video_id, str) or not re.fullmatch(
-                r"[a-f0-9]{32}", video_id
-            ):
-                raise ValueError("Invalid RuTube video ID")
-            if not isinstance(title, str) or not title.strip():
-                raise ValueError("Missing RuTube video title")
-            if video_id in items:
+        for video in await channel_videos(self.feed.url):
+            if video.id in items:
                 continue
-            date = video.get("publication_ts") or video.get("created_ts")
-            if date is not None and (not isinstance(date, str) or not date.strip()):
-                raise ValueError("Invalid RuTube video date")
-            description = video.get("description") or ""
-            if not isinstance(description, str):
-                raise TypeError("Invalid RuTube video description")
-            text = escape(title)
-            if description:
-                text += "<br><br>" + escape(description).replace("\n", "<br>")
-            items[video_id] = Item(
-                title=title,
+
+            date = video.publication_ts or video.created_ts
+            text = escape(video.title)
+            if video.description:
+                text += "<br><br>" + escape(video.description).replace("\n", "<br>")
+            items[video.id] = Item(
+                title=video.title,
                 text=text,
-                date=parse_datetime(date) if date else constant_datetime,
-                link=f"https://rutube.ru/video/{video_id}/",
+                date=parse_datetime(date) if date is not None else constant_datetime,
+                link=f"https://rutube.ru/video/{video.id}/",
             )
         return list(items.values())

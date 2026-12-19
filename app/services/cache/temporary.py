@@ -13,15 +13,18 @@ class InvalidCache(Exception):
 class TemporaryCacheService(CacheService[_T]):
     def set_with_expiry(self, id: str, data: _T, storage_time: timedelta) -> None:
         expire_at = (datetime.now(UTC) + storage_time).timestamp()
-        self._storage.set(f"{id}__timestamp", expire_at)
-
-        super().set(id, data)
+        self._storage.set_many(
+            {f"{id}__timestamp": expire_at, id: data}, expire_at=expire_at
+        )
 
     def get(self, id: str) -> _T:
-        if not self.has_valid_cache(id):
+        entry = self._storage.get_many(f"{id}__timestamp", id)
+        if entry is None:
             raise InvalidCache
-
-        return super().get(id)
+        timestamp, data = entry
+        if datetime.now(UTC).timestamp() < timestamp:
+            return data
+        raise InvalidCache
 
     def has_valid_cache(self, id: str) -> bool:
         try:

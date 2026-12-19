@@ -10,7 +10,7 @@ from typing import ClassVar
 import structlog
 
 from app.extensions.parsers.exceptions import FeedUnavailable
-from app.services.cache.temporary import TemporaryCacheService
+from app.services.cache.temporary import InvalidCache, TemporaryCacheService
 from app.services.http import HttpRequestError, HttpResponse, HttpService
 
 from .responses import (
@@ -285,11 +285,10 @@ class InstagramService:
         if status == 429:
             cooldown_basis = "backoff"
             backoff_key = f"{key}:backoff"
-            previous_hours = (
-                int(self._cache.get(backoff_key))
-                if self._cache.has_valid_cache(backoff_key)
-                else 0
-            )
+            try:
+                previous_hours = int(self._cache.get(backoff_key))
+            except InvalidCache:
+                previous_hours = 0
             hours = min(max(previous_hours * 2, 1), 8)
             cooldown = timedelta(hours=hours) * random.uniform(0.9, 1.1)
             self._cache.set_with_expiry(

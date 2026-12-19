@@ -35,7 +35,7 @@ async def test_shiki_feed_hashing(fetch_items):  # noqa: F811
         type="shiki",
         url=cast(str, SHIKI_FEED_DATA[0]["url"]),
     )
-    parser = ShikiFeed(feed, {})
+    parser = ShikiFeed(feed)
     assert isinstance(parser, ItemsHashExtension)
 
     items = await parser.apply_hashes(fetch_items)

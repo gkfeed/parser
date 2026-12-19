@@ -1,6 +1,9 @@
 import pytest
 
+from app.core.parsers import create_parser
+from app.extensions.parsers.exceptions import FeedUnavailable
 from app.parsers.rutube import RutubeFeed
+from app.serializers.feed import Feed
 
 from . import fetch_items  # noqa
 
@@ -44,9 +47,6 @@ async def test_empty_rutube_channel(fetch_items):  # noqa: F811
 
 @pytest.mark.integration
 async def test_missing_rutube_channel():
-    from app.extensions.parsers.exceptions import FeedUnavailable
-    from app.serializers.feed import Feed
-
     feed = Feed(
         id=1,
         title="missing",
@@ -54,4 +54,4 @@ async def test_missing_rutube_channel():
         url="https://rutube.ru/channel/999999999999/",
     )
     with pytest.raises(FeedUnavailable):
-        await RutubeFeed(feed, {}).items
+        await create_parser(feed).items

@@ -22,7 +22,7 @@ X_FEED_DATA = {"type": "x", "parser": MockedXFeed, "url": "https://x.com/tuckerc
 @pytest.mark.skip(reason="its not work")
 async def test_url_in_nitter():
     url = MockedXFeed(
-        Feed(id=1, title="x", type="x", url=cast(str, X_FEED_DATA["url"])), {}
+        Feed(id=1, title="x", type="x", url=cast(str, X_FEED_DATA["url"]))
     ).feed_url
     assert url.endswith("/tuckercarlson")
 

@@ -8,6 +8,10 @@ from app.extensions.parsers.base import BaseFeed
 
 from .anilibria import AnilibriaFeed
 from .author_today import AuthorTodayFeed
+from .dzen import DzenFeed
+from .epic_games import EpicFreeGamesFeed
+from .github import GithubFeed
+from .gog import GogFreeFeed
 from .hltv import HltvFeed
 from .insolarance import InsolaranceFeed
 from .instagram import InstagramFeed
@@ -27,7 +31,9 @@ from .rutube import RutubeFeed
 from .sasflix import SasflixFeed
 from .shiki import ShikiFeed
 from .shiki_ongoing import ShikiOngoingFeed
+from .soundcloud import SoundCloudFeed
 from .spoti import SpotifyFeed, SpotifyPlaylistFeed
+from .steam_wishlist import SteamWishlistFeed
 from .stories import InstagramStoriesFeed
 from .telegram import TelegramFeed
 from .tiktok import TikTokFeed
@@ -68,6 +74,7 @@ class ParserConfig:
 
 class Parser(Enum):
     WEB = ParserConfig(ParserId.WEB, WebFeed)
+    GITHUB = ParserConfig(ParserId.GITHUB, GithubFeed)
     TELEGRAM = ParserConfig(ParserId.TELEGRAM, TelegramFeed)
     TIKTOK = ParserConfig(ParserId.TIKTOK, TikTokFeed)
     KINOGO = ParserConfig(ParserId.KINOGO, KinogoFeed)
@@ -78,6 +85,7 @@ class Parser(Enum):
     VK = ParserConfig(ParserId.VK, VkFeed)
     VKVIDEO = ParserConfig(ParserId.VKVIDEO, VkVideoFeed)
     RUTUBE = ParserConfig(ParserId.RUTUBE, RutubeFeed)
+    DZEN = ParserConfig(ParserId.DZEN, DzenFeed)
     YT = ParserConfig(ParserId.YT, YoutubeFeed)
     RANOBE_ME = ParserConfig(ParserId.RANOBE_ME, RanobeMeFeed)
     SPOTI = ParserConfig(ParserId.SPOTI, SpotifyFeed)
@@ -101,6 +109,10 @@ class Parser(Enum):
     SASFLIX = ParserConfig(ParserId.SASFLIX, SasflixFeed)
     PORNO365 = ParserConfig(ParserId.PORNO365, Porno365Feed)
     AUTHOR_TODAY = ParserConfig(ParserId.AUTHOR_TODAY, AuthorTodayFeed)
+    SOUNDCLOUD = ParserConfig(ParserId.SOUNDCLOUD, SoundCloudFeed)
+    EPIC_FREE_GAMES = ParserConfig(ParserId.EPIC_FREE_GAMES, EpicFreeGamesFeed)
+    STEAM_WISHLIST = ParserConfig(ParserId.STEAM_WISHLIST, SteamWishlistFeed)
+    GOG_FREE = ParserConfig(ParserId.GOG_FREE, GogFreeFeed)
 
 
 # NOTE: inconsistent api
