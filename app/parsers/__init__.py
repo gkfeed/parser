@@ -8,6 +8,7 @@ from app.extensions.parsers.base import BaseFeed
 
 from .anilibria import AnilibriaFeed
 from .author_today import AuthorTodayFeed
+from .boosty import BoostyFeed
 from .dzen import DzenFeed
 from .epic_games import EpicFreeGamesFeed
 from .github import GithubFeed
@@ -113,6 +114,7 @@ class Parser(Enum):
     EPIC_FREE_GAMES = ParserConfig(ParserId.EPIC_FREE_GAMES, EpicFreeGamesFeed)
     STEAM_WISHLIST = ParserConfig(ParserId.STEAM_WISHLIST, SteamWishlistFeed)
     GOG_FREE = ParserConfig(ParserId.GOG_FREE, GogFreeFeed)
+    BOOSTY = ParserConfig(ParserId.BOOSTY, BoostyFeed)
 
 
 # NOTE: inconsistent api
