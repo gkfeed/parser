@@ -57,6 +57,14 @@ exceed the result limit, and outages longer than the lookback can leave gaps.
 Scheduled premieres and streams in progress are eligible after they finish and
 appear with a publication time.
 
+Run the persistence tests against a local PostgreSQL database. The test role
+needs permission to create schemas. Each test creates and drops its own schema.
+
+```bash
+PARSER_TEST_POSTGRES_URL=postgresql://tester:password@localhost:5432/parser_test \
+  make test-integration FILE=tests/repositories/test_youtube_search_postgres.py
+```
+
 ## Worker Parser Configuration
 
 Worker parser types are configured in `app/configs/workers.py`.
