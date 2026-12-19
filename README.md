@@ -69,6 +69,11 @@ To skip parser types in all workers, add them to `ignored_parser_types`:
 ignored_parser_types = {Parser.YT, Parser.REZKA_COLLECTION}
 ```
 
+To host Instagram Stories MP4s on gkupload, set `GKUPLOAD_URL` to the public
+gkupload origin and `UPLOADS_JWT_SECRET` to its service signing secret in the
+parser's environment. New gkupload links expire after 48 hours. The parser
+falls back to Catbox and Litterbox if gkupload cannot handle a file.
+
 ## Steam Popular New Releases
 
 Use the feed type `steam:popular-new` with `https://store.steampowered.com/`.
@@ -140,6 +145,15 @@ browser worker: both would try to own the same Grid. `make docker-update` remove
 orphaned containers from the old configuration. On the local host, use
 `docker compose up -d --remove-orphans worker_light worker_http` after stopping
 the old workers, then `make docker-browser-start` if browser processing is needed.
+
+### Redis cache expiry
+
+Legacy temporary entries keep their `__timestamp` deadline and gain a Redis
+TTL on the next temporary write. Expired legacy pairs can remain on disk.
+After all workers update, use `SCAN` to find legacy `*__timestamp` keys if
+cleanup is needed. `WATCH` both keys, confirm they have no TTL and the stored
+deadline has passed, then delete the pair in `MULTI` / `EXEC`. A concurrent write
+aborts the deletion. Keep active entries, including Instagram cooldowns and backoff.
 
 ### Database configuration
 

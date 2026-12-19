@@ -82,6 +82,8 @@ services:
   redis:
     image: redis:alpine
     restart: always
+    volumes:
+      - redis_data:/data
   # should be in services/chrome.compose
   chrome:
     profiles:
@@ -114,4 +116,5 @@ services:
       - selenium_recovery:/selenium-recovery:ro
 
 volumes:
+  redis_data:
   selenium_recovery:
