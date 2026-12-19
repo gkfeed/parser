@@ -33,3 +33,4 @@ class FeedFailure(BaseModel):
 class FeedResult(BaseModel):
     items: list[Item]
     retry_at: AwareDatetime | None = None
+    youtube_search_started_at: AwareDatetime | None = None

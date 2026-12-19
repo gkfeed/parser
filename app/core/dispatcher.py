@@ -17,6 +17,7 @@ from app.services.broker import (
     BrokerNoWorker,
     BrokerService,
 )
+from app.services.youtube.search import is_youtube_search_url
 
 logger = structlog.get_logger(__name__)
 
@@ -30,7 +31,13 @@ class FeedRepositoryProtocol(Protocol):
 
 
 class ItemsRepositoryProtocol(Protocol):
-    async def add_items_to_feed(self, feed: Feed, items: list[Item]) -> list[Item]: ...
+    async def add_items_to_feed(
+        self,
+        feed: Feed,
+        items: list[Item],
+        *,
+        youtube_search_started_at: datetime | None = None,
+    ) -> list[Item]: ...
 
 
 class Dispatcher:
@@ -77,8 +84,11 @@ class Dispatcher:
         if not parser_cls:
             return
 
+        is_search = feed.type == ParserId.YT and is_youtube_search_url(feed.url)
         try:
             result = await self._request_items_from_broker(feed)
+            if is_search and result.youtube_search_started_at is None:
+                raise ValueError("YouTube search result has no poll start time")
         except BrokerNoWorker as exc:
             next_retry = datetime.now(UTC) + timedelta(minutes=1)
             await self.feed_parser_repository.upsert(feed.id, next_retry)
@@ -116,7 +126,11 @@ class Dispatcher:
         policy = ParserConfig(feed.type, parser_cls).scheduling_policy
         delta = policy.delay_for_result(has_items=bool(items))
 
-        if items:
+        if is_search:
+            items = await self.items_repository.add_items_to_feed(
+                feed, items, youtube_search_started_at=result.youtube_search_started_at
+            )
+        elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
 
         now = datetime.now(UTC)
