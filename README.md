@@ -1,6 +1,17 @@
 # parser
 gkfeed parser
 
+## Kleinanzeigen search links
+
+Kleinanzeigen search links are unsupported. Public search pages expose listing
+IDs and prices, but Kleinanzeigen requires written consent for automated
+collection. Its `robots.txt` excludes search URLs with price and radius filters
+for generic crawlers. [Terms of use](https://themen.kleinanzeigen.de/nutzungsbedingungen/)
+[robots.txt](https://www.kleinanzeigen.de/robots.txt)
+
+Kleinanzeigen offers alerts through its saved searches.
+[Kleinanzeigen Help Center](https://hilfe.kleinanzeigen.de/hc/de/articles/17102975598492)
+
 ## Setup
 
 ### Database schema
