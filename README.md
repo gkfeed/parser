@@ -37,6 +37,26 @@ Logging is configured with two optional variables:
 Invalid values stop the application during startup rather than silently falling
 back to a different logging configuration.
 
+## YouTube search feeds
+
+Create a feed of type `yt` and use the YouTube search URL as its address. In the
+feed picker, select **YouTube** and paste the URL from a search on youtube.com.
+For example, use the [search for Factorio Space Age на русском](https://www.youtube.com/results?search_query=Factorio+Space+Age+%D0%BD%D0%B0+%D1%80%D1%83%D1%81%D1%81%D0%BA%D0%BE%D0%BC).
+
+The first successful poll records the video IDs without publishing items. Later
+polls add videos published after that first poll began. The feed uses the same
+item format as YouTube channel feeds, with the channel name, video title,
+publication time and a watch link. A confirmed empty search initializes the
+feed. Failed polls leave its baseline and seen IDs intact.
+
+The parser polls every three hours after a success. It searches YouTube directly
+with the `after:` operator and checks publication times on the watch pages.
+Each poll overlaps the previous 72 hours and checks up to 60 search results.
+YouTube ranks the results itself and can index videos late. Broad queries can
+exceed the result limit, and outages longer than the lookback can leave gaps.
+Scheduled premieres and streams in progress are eligible after they finish and
+appear with a publication time.
+
 ## Worker Parser Configuration
 
 Worker parser types are configured in `app/configs/workers.py`.

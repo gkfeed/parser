@@ -17,6 +17,7 @@ from app.services.broker import (
     BrokerNoWorker,
     BrokerService,
 )
+from app.services.youtube.search import is_youtube_search_url
 
 logger = structlog.get_logger(__name__)
 
@@ -30,7 +31,13 @@ class FeedRepositoryProtocol(Protocol):
 
 
 class ItemsRepositoryProtocol(Protocol):
-    async def add_items_to_feed(self, feed: Feed, items: list[Item]) -> list[Item]: ...
+    async def add_items_to_feed(
+        self,
+        feed: Feed,
+        items: list[Item],
+        *,
+        seed_at: datetime | None = None,
+    ) -> list[Item]: ...
 
 
 class Dispatcher:
@@ -77,6 +84,7 @@ class Dispatcher:
         if not parser_cls:
             return
 
+        started_at = datetime.now(UTC)
         try:
             result = await self._request_items_from_broker(feed)
         except BrokerNoWorker as exc:
@@ -116,7 +124,11 @@ class Dispatcher:
         policy = ParserConfig(feed.type, parser_cls).scheduling_policy
         delta = policy.delay_for_result(has_items=bool(items))
 
-        if items:
+        if feed.type == ParserId.YT and is_youtube_search_url(feed.url):
+            items = await self.items_repository.add_items_to_feed(
+                feed, items, seed_at=started_at
+            )
+        elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
 
         now = datetime.now(UTC)
