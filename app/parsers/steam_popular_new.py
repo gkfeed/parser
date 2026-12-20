@@ -1,25 +1,20 @@
-import asyncio
 import json
 import re
 from datetime import UTC, datetime, timedelta
-from typing import override
+from typing import ClassVar, override
 from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemLinkHashExtension
+from app.extensions.parsers.http import HttpParserExtension
 from app.serializers.feed import Item
-from app.services.http import HttpRequestError, HttpService
-from app.utils.datetime import parse_datetime
+from app.services.http import HttpService
 from app.utils.html import require_tag, required_attr, required_text
 
 _STORE_HOST = "store.steampowered.com"
 _STORE = f"https://{_STORE_HOST}"
-_MONTH = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
-_RELEASE_DATE = re.compile(
-    rf"(?:(?:{_MONTH}) [0-9]{{1,2}}|[0-9]{{1,2}} (?:{_MONTH})), [0-9]{{4}}"
-)
 _ITEM_KEY = re.compile(r"(App|Sub|Bundle)_([1-9][0-9]*)")
 _DATASET = re.compile(r"\bGStoreItemData\.AddStoreItemDataSet\(\s*(?=\{)")
 _DATASET_GROUPS = {"App": "rgApps", "Sub": "rgPackages", "Bundle": "rgBundles"}
@@ -30,11 +25,33 @@ _TAB_SIZE = 10
 _ADULT_CONTENT_DESCRIPTOR = 3
 
 
-class SteamPopularNewFeed(ItemLinkHashExtension):
+class SteamPopularNewFeed(ItemLinkHashExtension, HttpParserExtension):
     success_result_delay = timedelta(hours=1)
+    # Steam otherwise renders dates in Pacific time.
+    _headers: ClassVar[dict[str, str]] = {
+        **HttpService.headers,
+        "Cookie": "timezoneOffset=0,0",
+    }
 
     @override
     async def _parse_items(self) -> list[Item]:
+        country = self._country()
+        soup = await self.get_soup(f"{_STORE}/?l=english&cc={country}")
+        observed_at = datetime.now(UTC)
+        return [
+            Item(
+                title=required_text(
+                    require_tag(row.select_one(".tab_item_title"), "Steam title"),
+                    "Steam title",
+                ),
+                link=f"{_STORE}/{kind.lower()}/{item_id}/",
+                date=_release_date(row) or observed_at,
+                text=_price_text(row, country),
+            )
+            for (kind, item_id), row in _popular_rows(soup)
+        ]
+
+    def _country(self) -> str:
         feed_url = urlsplit(self.feed.url)
         if (
             feed_url.scheme != "https"
@@ -43,66 +60,50 @@ class SteamPopularNewFeed(ItemLinkHashExtension):
             or feed_url.fragment not in ("", _TAB)
         ):
             raise ValueError("Expected the Steam Store homepage")
-        countries = parse_qs(feed_url.query, keep_blank_values=True).get("cc", ["US"])
-        if len(countries) != 1 or not re.fullmatch(r"[A-Za-z]{2}", countries[0]):
+        country, *extra = parse_qs(feed_url.query, keep_blank_values=True).get(
+            "cc", ["US"]
+        )
+        if extra or not re.fullmatch(r"[A-Za-z]{2}", country):
             raise ValueError("Expected one two-letter Steam country code")
-        country = countries[0].upper()
+        return country.upper()
 
-        try:
-            async with asyncio.timeout(20):
-                response = await HttpService.get_response(
-                    f"{_STORE}/?l=english&cc={country}"
-                )
-        except (HttpRequestError, TimeoutError) as exc:
-            raise FeedUnavailable(self.feed.url, "http_request_failed") from exc
-        if response.status != 200:
-            raise FeedUnavailable(self.feed.url, f"steam_http_{response.status}")
-
-        soup = BeautifulSoup(response.content, "lxml", from_encoding="utf-8")
-        config_tag = require_tag(
+    @override
+    def _validate_html(self, url: str, html: bytes) -> None:
+        soup = BeautifulSoup(html, "html.parser")
+        require_tag(soup.select_one(_TAB_LIST), "Steam Popular New Releases list")
+        country = parse_qs(urlsplit(url).query)["cc"][0]
+        config = require_tag(
             soup.select_one("#application_config"), "Steam store config"
         )
-        config = json.loads(
-            required_attr(config_tag, "data-config", "Steam store config")
-        )
+        data = json.loads(required_attr(config, "data-config", "Steam store config"))
         if (
-            not isinstance(config, dict)
-            or config.get("COUNTRY") != country
-            or config.get("LANGUAGE") != "english"
+            not isinstance(data, dict)
+            or data.get("COUNTRY") != country
+            or data.get("LANGUAGE") != "english"
         ):
             raise FeedUnavailable(
                 self.feed.url, "unexpected_steam_store_region_or_language"
             )
 
-        observed_at = datetime.now(UTC)
-        return [
-            _parse_row(row, country, observed_at, kind, item_id)
-            for (kind, item_id), row in _popular_rows(soup)
-        ]
-
 
 def _popular_rows(soup: BeautifulSoup) -> list[tuple[tuple[str, str], Tag]]:
     tab = require_tag(soup.select_one(_TAB_LIST), "Steam Popular New Releases list")
-    rows = tab.find_all(recursive=False)
+    rows = tab.select(":scope > *")
     if not rows and tab.get_text(strip=True):
         raise ValueError("Unexpected text in Steam Popular New Releases list")
+    if not rows:
+        return []
+
     candidates: dict[tuple[str, str], Tag] = {}
     for row in rows:
-        if (
-            not isinstance(row, Tag)
-            or row.name != "a"
-            or "tab_row_item" not in row.get_attribute_list("class")
-        ):
+        if not row.css.match("a.tab_row_item"):
             raise ValueError("Unexpected row in Steam Popular New Releases list")
         key_match = _ITEM_KEY.fullmatch(
             required_attr(row, "data-ds-itemkey", "Steam item key")
         )
         if key_match is None:
             raise ValueError("Invalid Steam item key")
-        kind, item_id = key_match.groups()
-        candidates.setdefault((kind, item_id), row)
-    if not candidates:
-        return []
+        candidates.setdefault((key_match[1], key_match[2]), row)
 
     scripts = [script.get_text() for script in soup.select("script:not([src])")]
     decoder = json.JSONDecoder()
@@ -143,38 +144,22 @@ def _popular_rows(soup: BeautifulSoup) -> list[tuple[tuple[str, str], Tag]]:
 
 
 def _store_item_data(datasets: list[dict], kind: str, item_id: str) -> dict:
-    parts = []
-    for dataset in datasets:
-        group = dataset.get(_DATASET_GROUPS[kind])
-        if isinstance(group, dict) and item_id in group:
-            parts.append(group[item_id])
+    parts = [
+        group[item_id]
+        for dataset in datasets
+        if isinstance(group := dataset.get(_DATASET_GROUPS[kind]), dict)
+        and item_id in group
+    ]
     if not parts or any(not isinstance(part, dict) for part in parts):
         raise ValueError(f"Missing Steam store metadata for {kind}_{item_id}")
 
-    data: dict = {}
     # Steam keeps the first truthy value across datasets. Arrays are truthy in JavaScript.
-    for part in reversed(parts):
-        data.update(
-            {
-                field: value
-                for field, value in part.items()
-                if value or isinstance(value, (list, dict))
-            }
-        )
-    return data
-
-
-def _parse_row(
-    row: Tag, country: str, observed_at: datetime, kind: str, item_id: str
-) -> Item:
-    title = require_tag(row.select_one(".tab_item_title"), "Steam title")
-
-    return Item(
-        title=required_text(title, "Steam title"),
-        link=f"{_STORE}/{kind.lower()}/{item_id}/",
-        date=_release_date(row) or observed_at,
-        text=_price_text(row, country),
-    )
+    return {
+        field: value
+        for part in reversed(parts)
+        for field, value in part.items()
+        if value or isinstance(value, (list, dict))
+    }
 
 
 def _release_date(row: Tag) -> datetime | None:
@@ -182,10 +167,9 @@ def _release_date(row: Tag) -> datetime | None:
     if date_tag is None:
         return None
     released = date_tag.get_text(strip=True).removeprefix("Released: ")
-    if not _RELEASE_DATE.fullmatch(released):
-        return None
+    fmt = "%d %b, %Y" if released[:1].isdigit() else "%b %d, %Y"
     try:
-        return parse_datetime(released)
+        return datetime.strptime(released, fmt).replace(tzinfo=UTC)
     except ValueError:
         return None
 

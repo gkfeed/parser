@@ -83,7 +83,7 @@ tab and its product data in one request and applies Steam's guest selection
 rules. Account settings and ownership of base games can change which DLC Steam
 shows after sign-in.
 
-Items use the calendar release date when Steam lists a full date, and the time
+Items use the UTC release date when Steam lists a full date, and the time
 of discovery otherwise. The item text records the storefront's formatted price,
 including the currency shown by Steam, and any discount at discovery. A product
 is saved once per feed by its Steam URL type and ID, even if it leaves the tab,
