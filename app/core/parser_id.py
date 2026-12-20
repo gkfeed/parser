@@ -45,6 +45,7 @@ class ParserId(StrEnum):
     STEAM_WISHLIST = "steam:wishlist"
     GOG_FREE = "gog:free"
     BOOSTY = "boosty"
+    STEAM_POPULAR_NEW = "steam:popular-new"
 
     @property
     def task_name(self) -> str:
