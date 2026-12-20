@@ -16,6 +16,9 @@ class FeedPollState(Base):
     consecutive_failures: Mapped[int] = mapped_column(default=0)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     broker_task_id: Mapped[str | None] = mapped_column()
+    broker_task_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     lease_id: Mapped[UUID | None] = mapped_column()
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

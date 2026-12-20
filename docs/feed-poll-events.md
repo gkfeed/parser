@@ -23,6 +23,7 @@ CREATE TABLE public.feed_poll_state (
     consecutive_failures INTEGER NOT NULL,
     last_success_at TIMESTAMPTZ,
     broker_task_id TEXT,
+    broker_task_started_at TIMESTAMPTZ,
     lease_id UUID,
     lease_until TIMESTAMPTZ
 );
@@ -41,7 +42,8 @@ CREATE INDEX ix_feed_poll_event_feed_id ON public.feed_poll_event (feed_id);
 
 GRANT SELECT, INSERT ON public.feed_poll_state, public.feed_poll_event
     TO gkfeed_parser;
-GRANT UPDATE (consecutive_failures, last_success_at, broker_task_id, lease_id, lease_until)
+GRANT UPDATE (consecutive_failures, last_success_at, broker_task_id,
+              broker_task_started_at, lease_id, lease_until)
     ON public.feed_poll_state TO gkfeed_parser;
 GRANT USAGE ON SEQUENCE public.feed_poll_event_id_seq TO gkfeed_parser;
 GRANT SELECT ON public.feed_poll_event TO gkfeed_api, gkfeed_backup;
@@ -50,8 +52,11 @@ GRANT SELECT ON SEQUENCE public.feed_poll_event_id_seq TO gkfeed_backup;
 ```
 
 The dispatcher records state, events, normal items, and the next run time in
-one transaction. It persists the broker task ID so another dispatcher can
-resume waiting after the lease expires. A late dispatcher cannot commit with a
+one transaction. It stores the broker task ID and the original poll start
+time (UTC, captured when claiming a new poll before enqueue) in one update.
+A dispatcher resuming the task after a retry or lease expiry uses this time
+for any first-poll baseline. Completing or discarding a task clears both fields.
+A late dispatcher cannot commit with a
 superseded lease. If the broker has already discarded a result, the dispatcher
 can only schedule another poll. The broker accepts enqueue requests without an
 idempotency key, so a crash after enqueue and before saving the task ID can

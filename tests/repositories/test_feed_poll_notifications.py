@@ -262,3 +262,25 @@ async def test_failed_event_write_rolls_back_recovery_and_replays_broker_result(
     assert [item.title for item in await scenario.items.get_all(scenario.feed)] == [
         "New article"
     ]
+
+
+async def test_resumed_task_keeps_original_poll_start(scenario):
+    before = datetime.now(UTC)
+    await scenario.run({"status": "pending"})
+    task_id = scenario.calls[-1]
+    after = datetime.now(UTC)
+
+    await scenario.run()
+    assert scenario.calls == [task_id, task_id]
+    await scenario.schedules.upsert(scenario.feed.id, before)
+    polls = FeedPollRepository(scenario.sessions, scenario.items)
+    resumed = await polls.claim(scenario.feed.id, timedelta(minutes=1))
+    assert resumed is not None
+    assert resumed.broker_task_id == task_id
+    assert before <= resumed.started_at < after
+
+    await polls.finish(scenario.feed, resumed, before, items=[])
+    fresh = await polls.claim(scenario.feed.id, timedelta(minutes=1))
+    assert fresh is not None
+    assert fresh.broker_task_id is None
+    assert fresh.started_at >= after

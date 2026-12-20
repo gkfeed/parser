@@ -24,6 +24,7 @@ class FeedPoll:
     lease_id: UUID
     broker_task_id: str | None
     consecutive_failures: int
+    started_at: datetime
 
 
 class FeedPollRepository(BaseRepository):
@@ -70,7 +71,10 @@ class FeedPollRepository(BaseRepository):
             state.lease_id = lease_id
             state.lease_until = now + lease_duration
             return FeedPoll(
-                lease_id, state.broker_task_id, state.consecutive_failures
+                lease_id=lease_id,
+                broker_task_id=state.broker_task_id,
+                consecutive_failures=state.consecutive_failures,
+                started_at=(state.broker_task_started_at or now).replace(tzinfo=UTC),
             )
 
     async def remember_task(self, feed_id: int, poll: FeedPoll, task_id: str) -> bool:
@@ -81,7 +85,7 @@ class FeedPollRepository(BaseRepository):
                     FeedPollState.feed_id == feed_id,
                     FeedPollState.lease_id == poll.lease_id,
                 )
-                .values(broker_task_id=task_id)
+                .values(broker_task_id=task_id, broker_task_started_at=poll.started_at)
                 .returning(FeedPollState.feed_id)
             )
             return updated is not None
@@ -111,6 +115,7 @@ class FeedPollRepository(BaseRepository):
 
             if not keep_task:
                 state.broker_task_id = None
+                state.broker_task_started_at = None
             event = self._record_outcome(feed, state, items is not None, failure_reason)
             if event is not None:
                 session.add(event)
