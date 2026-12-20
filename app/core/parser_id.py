@@ -5,6 +5,7 @@ class ParserId(StrEnum):
     """Parser identifiers shared by storage, feed payloads, and task routing."""
 
     WEB = "web"
+    GITHUB = "github"
     TELEGRAM = "telegram"
     TIKTOK = "tiktok"
     KINOGO = "kinogo"
@@ -14,6 +15,7 @@ class ParserId(StrEnum):
     REDDIT = "reddit"
     VK = "vk"
     VKVIDEO = "vkvideo"
+    RUTUBE = "rutube"
     DZEN = "dzen"
     YT = "yt"
     RANOBE_ME = "ranobe.me"
@@ -39,6 +41,11 @@ class ParserId(StrEnum):
     PORNO365 = "porno365"
     AUTHOR_TODAY = "author.today"
     SOUNDCLOUD = "soundcloud"
+    EPIC_FREE_GAMES = "epic:freegames"
+    STEAM_WISHLIST = "steam:wishlist"
+    GOG_FREE = "gog:free"
+    BOOSTY = "boosty"
+    STEAM_POPULAR_NEW = "steam:popular-new"
 
     @property
     def task_name(self) -> str:

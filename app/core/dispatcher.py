@@ -21,6 +21,7 @@ from app.services.broker import (
     BrokerTaskFinished,
 )
 from app.services.repositories.feed_poll import FeedPoll, FeedPollRepository
+from app.services.youtube.search import is_youtube_search_url
 
 logger = structlog.get_logger(__name__)
 
@@ -38,7 +39,9 @@ class FeedRepositoryProtocol(Protocol):
 
 
 class ItemsRepositoryProtocol(Protocol):
-    async def add_items_to_feed(self, feed: Feed, items: list[Item]) -> list[Item]: ...
+    async def add_items_to_feed(
+        self, feed: Feed, items: list[Item], *, seed_at: datetime | None = None
+    ) -> list[Item]: ...
 
 
 class Dispatcher:
@@ -93,6 +96,7 @@ class Dispatcher:
         if not parser_cls:
             return
 
+        started_at = datetime.now(UTC)
         poll = None
         task_id = None
         if self.feed_poll_repository is not None:
@@ -101,6 +105,7 @@ class Dispatcher:
             )
             if poll is None:
                 return
+            started_at = poll.started_at
             task_id = poll.broker_task_id or await self._enqueue_poll(feed, poll)
             if task_id is None:
                 return
@@ -145,7 +150,16 @@ class Dispatcher:
         received = len(items)
         policy = ParserConfig(feed.type, parser_cls).scheduling_policy
         delta = policy.delay_for_result(has_items=bool(items))
-        if poll is None and items:
+        seed_at = (
+            started_at
+            if feed.type == ParserId.YT and is_youtube_search_url(feed.url)
+            else None
+        )
+        if poll is None and seed_at is not None:
+            items = await self.items_repository.add_items_to_feed(
+                feed, items, seed_at=seed_at
+            )
+        elif poll is None and items:
             items = await self.items_repository.add_items_to_feed(feed, items)
 
         now = datetime.now(UTC)
@@ -158,7 +172,9 @@ class Dispatcher:
                 reason="parser_requested_retry",
                 next_retry=next_run_at.isoformat(),
             )
-        saved = await self._finish_poll(feed, poll, next_run_at, items=items)
+        saved = await self._finish_poll(
+            feed, poll, next_run_at, items=items, seed_at=seed_at
+        )
         if saved is not None:
             self._failure_counts.pop(feed.id, None)
             logger.info("feed_items_received", received=received, returned=len(saved))
@@ -199,6 +215,7 @@ class Dispatcher:
         poll: FeedPoll | None,
         next_run_at: datetime,
         *,
+        seed_at: datetime | None = None,
         items: list[Item] | None = None,
         failure_reason: str | None = None,
         keep_task: bool = False,
@@ -209,6 +226,7 @@ class Dispatcher:
                 poll,
                 next_run_at,
                 items=items,
+                seed_at=seed_at,
                 failure_reason=failure_reason,
                 keep_task=keep_task,
             )

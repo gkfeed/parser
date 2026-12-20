@@ -96,6 +96,7 @@ class FeedPollRepository(BaseRepository):
         poll: FeedPoll,
         next_run_at: datetime,
         *,
+        seed_at: datetime | None = None,
         items: list[Item] | None = None,
         failure_reason: str | None = None,
         keep_task: bool = False,
@@ -120,9 +121,9 @@ class FeedPollRepository(BaseRepository):
             if event is not None:
                 session.add(event)
             saved_items: list[Item] = []
-            if items:
+            if items is not None:
                 saved_items, _ = await self._items_repository.stage_items(
-                    session, feed.id, items
+                    session, feed.id, items, seed_at=seed_at
                 )
             await FeedParserRepository.write_schedule(session, feed.id, next_run_at)
             return saved_items

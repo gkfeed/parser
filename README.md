@@ -47,6 +47,26 @@ Logging is configured with two optional variables:
 Invalid values stop the application during startup rather than silently falling
 back to a different logging configuration.
 
+## YouTube search feeds
+
+Create a feed of type `yt` and use the YouTube search URL as its address. In the
+feed picker, select **YouTube** and paste the URL from a search on youtube.com.
+For example, use the [search for Factorio Space Age на русском](https://www.youtube.com/results?search_query=Factorio+Space+Age+%D0%BD%D0%B0+%D1%80%D1%83%D1%81%D1%81%D0%BA%D0%BE%D0%BC).
+
+The first successful poll records the video IDs without publishing items. Later
+polls add videos published after that first poll began. The feed uses the same
+item format as YouTube channel feeds, with the channel name, video title,
+publication time and a watch link. A confirmed empty search initializes the
+feed. Failed polls leave its baseline and seen IDs intact.
+
+The parser polls every three hours after a success. It searches YouTube directly
+with the `after:` operator and checks publication times on the watch pages.
+Each poll overlaps the previous 72 hours and checks up to 60 search results.
+YouTube ranks the results itself and can index videos late. Broad queries can
+exceed the result limit, and outages longer than the lookback can leave gaps.
+Scheduled premieres and streams in progress are eligible after they finish and
+appear with a publication time.
+
 ## Worker Parser Configuration
 
 Worker parser types are configured in `app/configs/workers.py`.
@@ -78,6 +98,27 @@ To skip parser types in all workers, add them to `ignored_parser_types`:
 ```python
 ignored_parser_types = {Parser.YT, Parser.REZKA_COLLECTION}
 ```
+
+To host Instagram Stories MP4s on gkupload, set `GKUPLOAD_URL` to the public
+gkupload origin and `UPLOADS_JWT_SECRET` to its service signing secret in the
+parser's environment. New gkupload links expire after 48 hours. The parser
+falls back to Catbox and Litterbox if gkupload cannot handle a file.
+
+## Steam Popular New Releases
+
+Use the feed type `steam:popular-new` with `https://store.steampowered.com/`.
+Add `?cc=DE` to use the German storefront. The default storefront is `US`.
+The HTTP worker checks the signed-out homepage tab once an hour. It reads the
+tab and its product data in one request and applies Steam's guest selection
+rules. Account settings and ownership of base games can change which DLC Steam
+shows after sign-in.
+
+Items use the UTC release date when Steam lists a full date, and the time
+of discovery otherwise. The item text records the storefront's formatted price,
+including the currency shown by Steam, and any discount at discovery. A product
+is saved once per feed by its Steam URL type and ID, even if it leaves the tab,
+returns later, or changes price. If Steam returns the tab with an empty list,
+the next check follows the regular schedule. Source failures use retry backoff.
 
 ## Docker worker logs
 
@@ -134,6 +175,15 @@ browser worker: both would try to own the same Grid. `make docker-update` remove
 orphaned containers from the old configuration. On the local host, use
 `docker compose up -d --remove-orphans worker_light worker_http` after stopping
 the old workers, then `make docker-browser-start` if browser processing is needed.
+
+### Redis cache expiry
+
+Legacy temporary entries keep their `__timestamp` deadline and gain a Redis
+TTL on the next temporary write. Expired legacy pairs can remain on disk.
+After all workers update, use `SCAN` to find legacy `*__timestamp` keys if
+cleanup is needed. `WATCH` both keys, confirm they have no TTL and the stored
+deadline has passed, then delete the pair in `MULTI` / `EXEC`. A concurrent write
+aborts the deletion. Keep active entries, including Instagram cooldowns and backoff.
 
 ### Database configuration
 

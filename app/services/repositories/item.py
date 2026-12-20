@@ -1,7 +1,8 @@
+from datetime import UTC, datetime
 from itertools import batched
 
 import structlog
-from sqlalchemy import column, select, tuple_, values
+from sqlalchemy import column, func, select, tuple_, values
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import Item as _Item
@@ -11,6 +12,8 @@ from app.serializers.feed import Feed, Item
 from ._base import BaseRepository
 
 logger = structlog.get_logger(__name__)
+_BASELINE_PREFIX = "baseline:"
+_BASELINE_LOCK_NAMESPACE = 0x595453
 
 
 class ItemsRepository(BaseRepository):
@@ -24,10 +27,17 @@ class ItemsRepository(BaseRepository):
             )
             return [self._serialize_item(i) for i in result.scalars().all()]
 
-    async def add_items_to_feed(self, feed: Feed, items: list[Item]) -> list[Item]:
+    async def add_items_to_feed(
+        self,
+        feed: Feed,
+        items: list[Item],
+        *,
+        seed_at: datetime | None = None,
+    ) -> list[Item]:
         async with self._session_factory() as session, session.begin():
-            unseen_items, inserted = await self.stage_items(session, feed.id, items)
-
+            unseen_items, inserted = await self.stage_items(
+                session, feed.id, items, seed_at=seed_at
+            )
         logger.info(
             "items_persisted",
             received=len(items),
@@ -40,17 +50,60 @@ class ItemsRepository(BaseRepository):
         return unseen_items
 
     async def stage_items(
-        self, session: AsyncSession, feed_id: int, items: list[Item]
+        self,
+        session: AsyncSession,
+        feed_id: int,
+        items: list[Item],
+        *,
+        seed_at: datetime | None = None,
     ) -> tuple[list[Item], int]:
+        baseline = None
+        if seed_at is not None and any(not item.hash for item in items):
+            raise ValueError("Seeding requires item hashes")
+        if seed_at is not None:
+            baseline = await self._get_or_create_baseline(session, feed_id, seed_at)
+        if baseline is not None:
+            items = [item for item in items if item.date > baseline]
+
         unseen_items = await self._skip_known_hashes(session, feed_id, items)
-        new_rows = await self._new_item_rows(session, feed_id, unseen_items)
-        session.add_all(new_rows)
         session.add_all(
             ItemHash(hash=item.hash, feed_id=feed_id)
             for item in unseen_items
             if item.hash
         )
+
+        if seed_at is not None and baseline is None:
+            return [], 0
+
+        new_rows = await self._new_item_rows(session, feed_id, unseen_items)
+        session.add_all(new_rows)
+
         return unseen_items, len(new_rows)
+
+    @staticmethod
+    async def _get_or_create_baseline(
+        session: AsyncSession, feed_id: int, started_at: datetime
+    ) -> datetime | None:
+        # Serialize first-poll initialization and later hash claims through commit.
+        await session.execute(
+            select(func.pg_advisory_xact_lock(_BASELINE_LOCK_NAMESPACE, feed_id))
+        )
+        marker = await session.scalar(
+            select(ItemHash.hash).where(
+                ItemHash.feed_id == feed_id,
+                ItemHash.hash.startswith(_BASELINE_PREFIX),
+            )
+        )
+        if marker is not None:
+            return datetime.fromisoformat(marker.removeprefix(_BASELINE_PREFIX))
+
+        session.add(
+            ItemHash(
+                hash=_BASELINE_PREFIX + started_at.astimezone(UTC).isoformat(),
+                feed_id=feed_id,
+            )
+        )
+        return None
 
     async def _skip_known_hashes(
         self, session: AsyncSession, feed_id: int, items: list[Item]
