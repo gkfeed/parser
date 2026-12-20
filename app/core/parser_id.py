@@ -44,6 +44,7 @@ class ParserId(StrEnum):
     EPIC_FREE_GAMES = "epic:freegames"
     STEAM_WISHLIST = "steam:wishlist"
     GOG_FREE = "gog:free"
+    BOOSTY = "boosty"
     STEAM_POPULAR_NEW = "steam:popular-new"
 
     @property
