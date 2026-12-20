@@ -15,7 +15,6 @@ class BaseFeed:
 
     def __init__(self, feed: Feed) -> None:
         self.feed = feed
-        self.poll_started_at: datetime | None = None
         self.retry_at: datetime | None = None
 
     @property

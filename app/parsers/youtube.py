@@ -48,7 +48,6 @@ class YoutubeFeed(ItemLinkHashExtension, _BaseYoutubeFeed):
         if is_youtube_search_url(self.feed.url):
             started_at = datetime.now(UTC)
             items = await search_videos(self.feed.url, started_at)
-            self.poll_started_at = started_at
             self.retry_at = started_at + timedelta(hours=3)
             return items
 
