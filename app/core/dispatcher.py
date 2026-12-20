@@ -106,7 +106,7 @@ class Dispatcher:
                 return
 
         try:
-            result = await self._get_poll_result(feed, task_id)
+            result = await self._request_items_from_broker(feed, task_id)
         except BrokerNoWorker as exc:
             next_retry = datetime.now(UTC) + timedelta(minutes=1)
             await self._finish_poll(feed, poll, next_retry, keep_task=True)
@@ -232,21 +232,19 @@ class Dispatcher:
             return task_id
         return None
 
-    async def _get_poll_result(self, feed: Feed, task_id: str | None) -> FeedResult:
+    async def _request_items_from_broker(
+        self, feed: Feed, task_id: str | None = None
+    ) -> FeedResult:
         if task_id is None:
-            return await self._request_items_from_broker(feed)
-        async with asyncio.timeout(self._result_timeout):
-            result = await self.broker.wait_for_result(
-                task_id, self.broker_wait_timeout
+            result = await self.broker.put_and_wait_for_result(
+                feed.type.task_name,
+                (feed.model_dump_json(),),
+                timeout=self.broker_wait_timeout,
+                task_key=f"feed:{feed.id}",
             )
+        else:
+            async with asyncio.timeout(self._result_timeout):
+                result = await self.broker.wait_for_result(
+                    task_id, self.broker_wait_timeout
+                )
         return FeedResult.model_validate_json(result)
-
-    async def _request_items_from_broker(self, feed: Feed) -> FeedResult:
-        items_json = await self.broker.put_and_wait_for_result(
-            feed.type.task_name,
-            (feed.model_dump_json(),),
-            timeout=self.broker_wait_timeout,
-            task_key=f"feed:{feed.id}",
-        )
-
-        return FeedResult.model_validate_json(items_json)
