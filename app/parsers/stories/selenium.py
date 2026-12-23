@@ -30,29 +30,40 @@ class InstagramStoriesFeed(ItemsHashExtension, SeleniumParserExtension):
     _selenium_wait_time = 10
     _page_load_timeout_seconds = 30
     _should_delete_cookies = True
+    _upload_concurrency = 4  # gkupload rejects a fifth simultaneous upload
+    _hash_attempt_delays = (0, 2, 5)
     _service_url = "https://anonyig.com/en/iganony/"
     # This ad player creates/detaches nested frames that can hang ChromeDriver.
     _blocked_url_patterns = ("*://player.avplayer.com/*",)
 
     @override
     async def _generate_hash(self, item: Item) -> str:
-        try:
-            return await HashService.hash_video_from_url(item.link)
-        except RequestException as exc:
-            logger.warning(
-                "stories_media_hash_failed",
-                error_type=type(exc).__name__,
-                **url_log_fields(item.link),
-            )
-            raise self._unavailable("media_hash_error") from exc
+        # Failing the feed uploads every file again, so retry the same link first.
+        error: RequestException | None = None
+        for delay in self._hash_attempt_delays:
+            await asyncio.sleep(delay)
+            try:
+                return await HashService.hash_video_from_url(item.link)
+            except RequestException as exc:
+                error = exc
+                logger.warning(
+                    "stories_media_hash_failed",
+                    error_type=type(exc.__cause__ or exc).__name__,
+                    status=getattr(exc.response, "status_code", None),
+                    **url_log_fields(item.link),
+                )
+        raise self._unavailable("media_hash_error") from error
 
     async def _parse_items(self) -> list[Item]:
         soup = await self.get_soup(self._service_url)
+        semaphore = asyncio.Semaphore(self._upload_concurrency)
+
+        async def upload(link: str) -> str | None:
+            async with semaphore:
+                return await FallbackUploader.upload_with_url(link)
+
         uploads = await asyncio.gather(
-            *(
-                FallbackUploader.upload_with_url(link)
-                for link in self._extract_media_links(soup)
-            )
+            *(upload(link) for link in self._extract_media_links(soup))
         )
         links = [link for link in uploads if link is not None]
         logger.info("stories_media_processed", found=len(uploads), uploaded=len(links))
