@@ -100,9 +100,9 @@ To skip parser types in all workers, add them to `ignored_parser_types`:
 ignored_parser_types = {Parser.YT, Parser.REZKA_COLLECTION}
 ```
 
-To host Instagram Stories MP4s on gkupload, set `GKUPLOAD_URL` to the public
-gkupload origin and `UPLOADS_JWT_SECRET` to its service signing secret in the
-parser's environment. New gkupload links expire after 48 hours. The parser
+To host Instagram Stories photos and MP4s on gkupload, set `GKUPLOAD_URL` to the
+public gkupload origin and `UPLOADS_JWT_SECRET` to its service signing secret in
+the parser's environment. New gkupload links expire after 48 hours. The parser
 falls back to Catbox and Litterbox if gkupload cannot handle a file.
 
 ## Steam Popular New Releases

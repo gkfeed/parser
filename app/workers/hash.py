@@ -21,6 +21,8 @@ def _hash_video_from_url(url: str, algorithm: str, chunk_size: int) -> str:
         return hasher.hexdigest()
 
     except requests.exceptions.RequestException as e:
-        raise requests.RequestException(f"Failed to fetch URL: {e}") from e
+        raise requests.RequestException(
+            f"Failed to fetch URL: {e}", response=e.response
+        ) from e
     except ValueError as e:
         raise ValueError(f"Invalid hashing algorithm: {algorithm}") from e
