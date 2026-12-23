@@ -21,11 +21,8 @@ The parser writes to the shared PostgreSQL database. The migration belongs in
 CREATE TABLE public.feed_poll_state (
     feed_id INTEGER PRIMARY KEY REFERENCES public.feed(id) ON DELETE CASCADE,
     consecutive_failures INTEGER NOT NULL,
-    last_success_at TIMESTAMPTZ,
-    broker_task_id TEXT,
-    broker_task_started_at TIMESTAMPTZ,
-    lease_id UUID,
-    lease_until TIMESTAMPTZ
+    last_polled_at TIMESTAMPTZ NOT NULL,
+    last_success_at TIMESTAMPTZ
 );
 
 CREATE TABLE public.feed_poll_event (
@@ -42,8 +39,7 @@ CREATE INDEX ix_feed_poll_event_feed_id ON public.feed_poll_event (feed_id);
 
 GRANT SELECT, INSERT ON public.feed_poll_state, public.feed_poll_event
     TO gkfeed_parser;
-GRANT UPDATE (consecutive_failures, last_success_at, broker_task_id,
-              broker_task_started_at, lease_id, lease_until)
+GRANT UPDATE (consecutive_failures, last_polled_at, last_success_at)
     ON public.feed_poll_state TO gkfeed_parser;
 GRANT USAGE ON SEQUENCE public.feed_poll_event_id_seq TO gkfeed_parser;
 GRANT SELECT ON public.feed_poll_event TO gkfeed_api, gkfeed_backup;
@@ -51,18 +47,12 @@ GRANT SELECT ON public.feed_poll_state TO gkfeed_backup;
 GRANT SELECT ON SEQUENCE public.feed_poll_event_id_seq TO gkfeed_backup;
 ```
 
-The dispatcher records state, events, normal items, and the next run time in
-one transaction. It stores the broker task ID and the original poll start
-time (UTC, captured when claiming a new poll before enqueue) in one update.
-A dispatcher resuming the task after a retry or lease expiry uses this time
-for any first-poll baseline. Completing or discarding a task clears both fields.
-A late dispatcher cannot commit with a
-superseded lease. If the broker has already discarded a result, the dispatcher
-can only schedule another poll. The broker accepts enqueue requests without an
-idempotency key, so a crash after enqueue and before saving the task ID can
-leave an extra broker task. A running task that times out can also finish after
-the dispatcher moves on. Only the result assigned to the current lease can
-affect the streak.
+State and events change in one transaction. The dispatcher saves items first,
+then the poll outcome, then the next run time. If a write fails, the feed stays
+due and is polled again. Saving the same items twice has no effect.
+
+Dispatchers may poll the same feed at once. A failure counts only if its poll
+started after the last recorded outcome, so overlapping failures count once.
 
 ## Consumption
 

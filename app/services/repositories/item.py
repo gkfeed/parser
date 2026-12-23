@@ -35,50 +35,37 @@ class ItemsRepository(BaseRepository):
         seed_at: datetime | None = None,
     ) -> list[Item]:
         async with self._session_factory() as session, session.begin():
-            unseen_items, inserted = await self.stage_items(
-                session, feed.id, items, seed_at=seed_at
+            baseline = None
+            if seed_at is not None and any(not item.hash for item in items):
+                raise ValueError("Seeding requires item hashes")
+            if seed_at is not None:
+                baseline = await self._get_or_create_baseline(session, feed.id, seed_at)
+            if baseline is not None:
+                items = [item for item in items if item.date > baseline]
+
+            unseen_items = await self._skip_known_hashes(session, feed.id, items)
+            session.add_all(
+                ItemHash(hash=item.hash, feed_id=feed.id)
+                for item in unseen_items
+                if item.hash
             )
+
+            if seed_at is not None and baseline is None:
+                return []
+
+            new_rows = await self._new_item_rows(session, feed.id, unseen_items)
+            session.add_all(new_rows)
+
         logger.info(
             "items_persisted",
             received=len(items),
-            inserted=inserted,
+            inserted=len(new_rows),
             known_hash_skipped=len(items) - len(unseen_items),
-            existing_item_skipped=len(unseen_items) - inserted,
+            existing_item_skipped=len(unseen_items) - len(new_rows),
             returned=len(unseen_items),
         )
         # Return items that passed the hash check, even if their row already exists.
         return unseen_items
-
-    async def stage_items(
-        self,
-        session: AsyncSession,
-        feed_id: int,
-        items: list[Item],
-        *,
-        seed_at: datetime | None = None,
-    ) -> tuple[list[Item], int]:
-        baseline = None
-        if seed_at is not None and any(not item.hash for item in items):
-            raise ValueError("Seeding requires item hashes")
-        if seed_at is not None:
-            baseline = await self._get_or_create_baseline(session, feed_id, seed_at)
-        if baseline is not None:
-            items = [item for item in items if item.date > baseline]
-
-        unseen_items = await self._skip_known_hashes(session, feed_id, items)
-        session.add_all(
-            ItemHash(hash=item.hash, feed_id=feed_id)
-            for item in unseen_items
-            if item.hash
-        )
-
-        if seed_at is not None and baseline is None:
-            return [], 0
-
-        new_rows = await self._new_item_rows(session, feed_id, unseen_items)
-        session.add_all(new_rows)
-
-        return unseen_items, len(new_rows)
 
     @staticmethod
     async def _get_or_create_baseline(

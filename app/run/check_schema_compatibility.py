@@ -41,11 +41,9 @@ async def check_schema_compatibility(database: AsyncEngine) -> None:
             "Database schema is not ready. Apply gkfeed/infra migrations first."
         )
 
-    if FEED_POLL_NOTIFICATIONS:
-        await check_feed_poll_schema(database)
+    if not FEED_POLL_NOTIFICATIONS:
+        return
 
-
-async def check_feed_poll_schema(database: AsyncEngine) -> None:
     try:
         async with database.connect() as connection:
             await connection.execute(select(FeedPollState).limit(0))

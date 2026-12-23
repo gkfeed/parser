@@ -45,7 +45,7 @@ class PollScenario:
             feed_repository=FeedRepository(self.sessions),
             feed_parser_repository=self.schedules,
             items_repository=self.items,
-            feed_poll_repository=FeedPollRepository(self.sessions, self.items),
+            feed_poll_repository=FeedPollRepository(self.sessions),
             broker_wait_timeout=0,
         )
 
@@ -167,66 +167,39 @@ async def test_broker_errors_do_not_count_and_unknown_reasons_are_safe(scenario)
         {"status": "failed", "result": "invalid_feed"},
         {"status": "failed", "result": "result_submission_failed"},
         {"status": "completed", "result": "invalid result JSON"},
-        {"status": "cancelled"},
+        {"status": "pending"},
         503,
     ):
         await scenario.run(response)
-    unavailable_task = scenario.calls[-1]
-    scenario.responses[unavailable_task] = 404
-    await scenario.run()
-    assert scenario.calls[-1] == unavailable_task
-
-    await scenario.run({"status": "pending"})
-    pending_task = scenario.calls[-1]
-    await scenario.run()
-    assert scenario.calls[-1] == pending_task
     assert await scenario.events() == []
 
-    scenario.responses[pending_task] = {"status": "queued"}
-    await scenario.run()
-    assert scenario.calls[-1] == pending_task
-
-    scenario.responses[pending_task] = unavailable(
-        "http_status_429 https://user:pass@example.test/?token=secret"
+    await scenario.run(
+        unavailable("http_status_429 https://user:pass@example.test/?token=secret")
     )
-    await scenario.run()
-    assert scenario.calls[-1] == pending_task
     (failure,) = await scenario.events()
     assert failure["kind"] == "failed"
     assert failure["last_success_at"] is None
     assert failure["reason"] == "The parser could not read the source."
 
 
-@pytest.mark.parametrize("lease_expires", [False, True])
-async def test_concurrent_dispatchers_count_the_same_poll_once(scenario, lease_expires):
+async def test_overlapping_polls_count_one_failure(scenario):
     scenario.response = FAILED
     scenario.release.clear()
     async with asyncio.TaskGroup() as group:
-        group.create_task(scenario.dispatcher().dispatch())
-        try:
+        for _ in range(2):
+            scenario.waiting.clear()
+            group.create_task(scenario.dispatcher().dispatch())
             await asyncio.wait_for(scenario.waiting.wait(), 5)
-            if lease_expires:
-                await scenario.execute(
-                    "UPDATE feed_poll_state SET lease_until = '2000-01-01 00:00:00'"
-                )
-                scenario.waiting.clear()
-                group.create_task(scenario.dispatcher().dispatch())
-                await asyncio.wait_for(scenario.waiting.wait(), 5)
-                assert scenario.calls == ["1", "1"]
-            else:
-                await scenario.dispatcher().dispatch()
-                assert scenario.calls == ["1"]
-        finally:
-            scenario.release.set()
+        scenario.release.set()
+    assert scenario.calls == ["1", "2"]
+
     await scenario.run(FAILED)
     assert await scenario.events() == []
     await scenario.run(FAILED)
     assert [event["kind"] for event in await scenario.events()] == ["failed"]
 
 
-async def test_failed_event_write_rolls_back_recovery_and_replays_broker_result(
-    scenario,
-):
+async def test_recovery_is_recorded_once_after_rejected_event_write(scenario):
     for _ in range(3):
         await scenario.run(FAILED)
     item = Item(
@@ -245,16 +218,12 @@ async def test_failed_event_write_rolls_back_recovery_and_replays_broker_result(
     )
     with pytest.RaisesGroup(IntegrityError):
         await scenario.run(response)
-    task_id = scenario.calls[-1]
     assert [event["kind"] for event in await scenario.events()] == ["failed"]
-    assert await scenario.items.get_all(scenario.feed) == []
 
     await scenario.execute("DROP TRIGGER reject_event")
-    await scenario.execute(
-        "UPDATE feed_poll_state SET lease_until = '2000-01-01 00:00:00'"
-    )
-    await scenario.run()
-    assert scenario.calls[-1] == task_id
+    scenario.response = response
+    await scenario.dispatcher().dispatch()
+    await scenario.run(response)
     assert [event["kind"] for event in await scenario.events()] == [
         "failed",
         "recovered",
@@ -262,25 +231,3 @@ async def test_failed_event_write_rolls_back_recovery_and_replays_broker_result(
     assert [item.title for item in await scenario.items.get_all(scenario.feed)] == [
         "New article"
     ]
-
-
-async def test_resumed_task_keeps_original_poll_start(scenario):
-    before = datetime.now(UTC)
-    await scenario.run({"status": "pending"})
-    task_id = scenario.calls[-1]
-    after = datetime.now(UTC)
-
-    await scenario.run()
-    assert scenario.calls == [task_id, task_id]
-    await scenario.schedules.upsert(scenario.feed.id, before)
-    polls = FeedPollRepository(scenario.sessions, scenario.items)
-    resumed = await polls.claim(scenario.feed.id, timedelta(minutes=1))
-    assert resumed is not None
-    assert resumed.broker_task_id == task_id
-    assert before <= resumed.started_at < after
-
-    await polls.finish(scenario.feed, resumed, before, items=[])
-    fresh = await polls.claim(scenario.feed.id, timedelta(minutes=1))
-    assert fresh is not None
-    assert fresh.broker_task_id is None
-    assert fresh.started_at >= after
