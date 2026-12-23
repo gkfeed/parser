@@ -18,7 +18,7 @@ def get_ranobeme_feed_data():
     html = requests.get("https://ranobe.me/news", timeout=20).content
     soup = BeautifulSoup(html, "html.parser")
     for title_link in soup.select(".FicTable_Title a[href]"):
-        card = title_link.find_parent(class_="FicTable")
+        card = title_link.find_parent(class_="news_item")
         if not isinstance(card, Tag):
             continue
         chapter_link = card.select_one(".news_chapters_list a[href]")
@@ -37,7 +37,7 @@ def get_ranobeme_feed_data():
                 "parser": RanobeMeFeed,
                 "url": "https://ranobe.me" + title_href,
             }
-    pytest.skip()
+    pytest.fail("RanobeMe news has no card with a readable chapter")
 
 
 @pytest.mark.parametrize("fetch_items", [get_ranobeme_feed_data], indirect=True)
