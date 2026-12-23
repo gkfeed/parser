@@ -28,6 +28,9 @@ class VkFeed(
     empty_result_delay = timedelta(hours=1)
     success_result_delay = timedelta(hours=1)
     _selenium_wait_time = 5
+    # VK's static hosts sometimes never answer, so `load` does not fire. ChromeDriver
+    # must give up before the remote command timeout, or the session gets stuck.
+    _page_load_timeout_seconds = 30
     _post_selector = '[data-testid="post"][data-post-id]'
     _empty_selector = (
         '#page-wall [data-testid="feed-empty-result"], '
@@ -157,6 +160,7 @@ class VkFeed(
             return {
                 page_kind: location.pathname === '/challenge.html' ? 'challenge' : 'other',
                 document_ready_state: document.readyState,
+                load_event_fired: performance.getEntriesByType('navigation')[0]?.loadEventEnd > 0,
                 document_status: performance.getEntriesByType('navigation')[0]?.responseStatus || null,
                 challenge_buttons: buttons.length,
                 visible_challenge_buttons: buttons.filter(visible).length,
