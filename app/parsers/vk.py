@@ -34,12 +34,12 @@ class VkFeed(
         '#page-wall [data-testid="empty_wall"]'
     )
     _empty_card_selector = (
-        "#page_wall_posts > .no_rows, "
-        # The SPA group page uses an empty newsfeed card without a wall test ID.
-        '#spa_layout_content:has([data-testid="group-header"]) '
-        "section:has(.vkuiIcon--newsfeed_outline_56)"
+        # .no_rows is the direct wall page, .no_posts is the community page.
+        "#page_wall_posts > .no_rows, #page_wall_posts > .no_posts"
     )
-    _empty_card_messages = frozenset({"No results found", "The wall is empty."})
+    _empty_card_messages = frozenset(
+        {"The wall is empty.", "There are no news yet", "There are no posts yet"}
+    )
     _challenge_attempts = 3
 
     @override
@@ -165,7 +165,7 @@ class VkFeed(
                 visible_challenge_errors: errors.filter(visible).length,
                 posts: count('[data-testid="post"][data-post-id], .wall_post_cont'),
                 empty_markers: count('#page-wall [data-testid="feed-empty-result"], #page-wall [data-testid="empty_wall"]'),
-                empty_cards: count('#page_wall_posts > .no_rows, #spa_layout_content:has([data-testid="group-header"]) section:has(.vkuiIcon--newsfeed_outline_56)'),
+                empty_cards: count('#page_wall_posts > .no_rows, #page_wall_posts > .no_posts'),
                 iframes: count('iframe'),
                 resources_with_status: resources.filter(resource => resource.responseStatus > 0).length,
                 resource_http_errors: resources.filter(resource => resource.responseStatus >= 400).length,
@@ -186,6 +186,7 @@ class VkFeed(
 
     def _empty_wall_card(self, driver: WebDriver) -> bool:
         # A generic placeholder can also contain an access or loading error.
+        # Non-empty walls keep a hidden card, whose visible text is empty.
         return any(
             card.text.strip() in self._empty_card_messages
             for card in driver.find_elements(By.CSS_SELECTOR, self._empty_card_selector)

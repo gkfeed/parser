@@ -15,6 +15,9 @@ from app.utils.logging import url_log_fields
 logger = structlog.get_logger(__name__)
 ContentSource = Literal["description", "encoded", "enclosure"]
 CONTENT_ENCODED = "{http://purl.org/rss/1.0/modules/content/}encoded"
+DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
+RSS_1_NAMESPACE = "{http://purl.org/rss/1.0/}"
+RDF_ROOT = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF"
 
 
 class RSSParseError(ValueError):
@@ -80,6 +83,20 @@ def _description(
     return next((sources[source] for source in priority if sources[source]), "")
 
 
+def _item_elements(root: ElementTree.Element) -> list[ElementTree.Element]:
+    is_rdf = root.tag == RDF_ROOT
+    if is_rdf:
+        # Only RSS 1.0 qualifies its core elements, so drop that namespace.
+        for element in root.iter():
+            element.tag = element.tag.removeprefix(RSS_1_NAMESPACE)
+
+    channels = root.findall("channel")
+    if (root.tag != "rss" and not is_rdf) or len(channels) != 1:
+        raise RSSParseError("rss_invalid_document")
+    # RSS 1.0 items are siblings of the channel, not its children.
+    return (root if is_rdf else channels[0]).findall("item")
+
+
 def _parse_item(
     element: ElementTree.Element,
     index: int,
@@ -91,7 +108,9 @@ def _parse_item(
         "title": _text(element, "title", default_title),
         "link": _text(element, "link"),
         "description": _description(element, content_priority),
-        "pub_date": _text(element, "pubDate"),
+        # RSS 1.0 dates items with dc:date. Its rdf:about is not used as a guid:
+        # that would change the hashes of items that were already delivered.
+        "pub_date": _text(element, "pubDate") or _text(element, DC_DATE),
         "guid": _text(element, "guid"),
     }
     for field in ("title", "link", "pub_date"):
@@ -191,12 +210,8 @@ class RSSParser:
 
         if builder.is_html:
             raise RSSParseError("rss_html_response")
-        channels = root.findall("channel")
-        if root.tag != "rss" or len(channels) != 1:
-            raise RSSParseError("rss_invalid_document")
-
         items = []
-        for index, element in enumerate(channels[0].findall("item"), start=1):
+        for index, element in enumerate(_item_elements(root), start=1):
             items.append(
                 _parse_item(
                     element,
