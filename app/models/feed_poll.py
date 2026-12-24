@@ -13,7 +13,6 @@ class FeedPollState(Base):
         ForeignKey("feed.id", ondelete="CASCADE"), primary_key=True
     )
     consecutive_failures: Mapped[int] = mapped_column()
-    last_polled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

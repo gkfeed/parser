@@ -1,4 +1,3 @@
-import asyncio
 from datetime import UTC, datetime, timedelta
 from itertools import count
 
@@ -30,12 +29,8 @@ class PollScenario:
         self.broker_url = broker_url
         self.feed = feed
         self.responses = {}
-        self.calls = []
         self.enqueued = count(1)
         self.response = EMPTY
-        self.waiting = asyncio.Event()
-        self.release = asyncio.Event()
-        self.release.set()
         self.schedules = FeedParserRepository(session_factory)
         self.items = ItemsRepository(session_factory)
 
@@ -56,9 +51,6 @@ class PollScenario:
 
     async def result(self, request):
         task_id = request.match_info["task"]
-        self.calls.append(task_id)
-        self.waiting.set()
-        await self.release.wait()
         response = self.responses[task_id]
         if isinstance(response, int):
             return web.Response(status=response)
@@ -180,23 +172,6 @@ async def test_broker_errors_do_not_count_and_unknown_reasons_are_safe(scenario)
     assert failure["kind"] == "failed"
     assert failure["last_success_at"] is None
     assert failure["reason"] == "The parser could not read the source."
-
-
-async def test_overlapping_polls_count_one_failure(scenario):
-    scenario.response = FAILED
-    scenario.release.clear()
-    async with asyncio.TaskGroup() as group:
-        for _ in range(2):
-            scenario.waiting.clear()
-            group.create_task(scenario.dispatcher().dispatch())
-            await asyncio.wait_for(scenario.waiting.wait(), 5)
-        scenario.release.set()
-    assert scenario.calls == ["1", "2"]
-
-    await scenario.run(FAILED)
-    assert await scenario.events() == []
-    await scenario.run(FAILED)
-    assert [event["kind"] for event in await scenario.events()] == ["failed"]
 
 
 async def test_recovery_is_recorded_once_after_rejected_event_write(scenario):

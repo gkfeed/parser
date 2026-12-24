@@ -21,7 +21,6 @@ The parser writes to the shared PostgreSQL database. The migration belongs in
 CREATE TABLE public.feed_poll_state (
     feed_id INTEGER PRIMARY KEY REFERENCES public.feed(id) ON DELETE CASCADE,
     consecutive_failures INTEGER NOT NULL,
-    last_polled_at TIMESTAMPTZ NOT NULL,
     last_success_at TIMESTAMPTZ
 );
 
@@ -39,7 +38,7 @@ CREATE INDEX ix_feed_poll_event_feed_id ON public.feed_poll_event (feed_id);
 
 GRANT SELECT, INSERT ON public.feed_poll_state, public.feed_poll_event
     TO gkfeed_parser;
-GRANT UPDATE (consecutive_failures, last_polled_at, last_success_at)
+GRANT UPDATE (consecutive_failures, last_success_at)
     ON public.feed_poll_state TO gkfeed_parser;
 GRANT USAGE ON SEQUENCE public.feed_poll_event_id_seq TO gkfeed_parser;
 GRANT SELECT ON public.feed_poll_event TO gkfeed_api, gkfeed_backup;
@@ -51,8 +50,8 @@ State and events change in one transaction. The dispatcher saves items first,
 then the poll outcome, then the next run time. If a write fails, the feed stays
 due and is polled again. Saving the same items twice has no effect.
 
-Dispatchers may poll the same feed at once. A failure counts only if its poll
-started after the last recorded outcome, so overlapping failures count once.
+Run a single dispatcher. Parallel dispatchers could count one failure period
+several times or record duplicate events.
 
 ## Consumption
 

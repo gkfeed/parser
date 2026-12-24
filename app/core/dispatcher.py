@@ -105,9 +105,7 @@ class Dispatcher:
         except BrokerFeedUnavailable as exc:
             logger.warning("feed_unavailable", reason=exc.reason)
             if self.feed_poll_repository:
-                await self.feed_poll_repository.record_failure(
-                    feed, exc.reason, started_at
-                )
+                await self.feed_poll_repository.record_failure(feed, exc.reason)
             if exc.retry_at is None:
                 await self._schedule_failure(feed.id)
                 return
