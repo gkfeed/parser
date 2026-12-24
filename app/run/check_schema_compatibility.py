@@ -1,14 +1,15 @@
 import asyncio
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.configs.db import engine
 from app.configs.env import FEED_POLL_NOTIFICATIONS
-from app.models.feed_poll import FeedPollEvent, FeedPollState
 
-PARSER_MINIMUM_MIGRATION_ID = "20260904184133"
+PARSER_MINIMUM_MIGRATION_ID = (
+    "20261224083921" if FEED_POLL_NOTIFICATIONS else "20260904184133"
+)
 
 
 class SchemaCompatibilityError(RuntimeError):
@@ -40,19 +41,6 @@ async def check_schema_compatibility(database: AsyncEngine) -> None:
         raise SchemaCompatibilityError(
             "Database schema is not ready. Apply gkfeed/infra migrations first."
         )
-
-    if not FEED_POLL_NOTIFICATIONS:
-        return
-
-    try:
-        async with database.connect() as connection:
-            await connection.execute(select(FeedPollState).limit(0))
-            await connection.execute(select(FeedPollEvent).limit(0))
-    except SQLAlchemyError as error:
-        raise SchemaCompatibilityError(
-            "Feed poll notifications require the feed_poll_state and feed_poll_event "
-            "tables and parser grants. Apply the gkfeed/infra migration first."
-        ) from error
 
 
 async def main() -> int:

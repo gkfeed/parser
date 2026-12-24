@@ -26,12 +26,11 @@ Use a database identity with the `gkfeed_parser` role provisioned by infra.
 ### Subscription poll notifications
 
 The dispatcher can record failure and recovery events independently of
-publications. Set `FEED_POLL_NOTIFICATIONS=true` on the dispatcher only after
-applying the infra migration described in the
-[poll event contract](docs/feed-poll-events.md). The setting defaults to off.
-With it enabled, the schema check also verifies that the poll state and event
-tables are readable. The API and notification consumer need separate changes
-before users receive messages.
+publications. Apply infra migration `20261224083921` first, then set
+`FEED_POLL_NOTIFICATIONS=true` on the dispatcher and the schema check. The
+setting defaults to off. With it enabled, the schema check requires that
+migration. The API and notification consumer need separate changes before users
+receive messages. See the [poll events](docs/feed-poll-events.md).
 
 ## Environment Variables
 
