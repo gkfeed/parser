@@ -158,6 +158,11 @@ Cleanup and recovery emit `selenium_quit_failed`, `selenium_grid_recovered`,
 the session ID. Stories blocks `player.avplayer.com` before loading the page as
 a temporary workaround for the advertising iframe hang.
 
+ChromeDriver waits for pending navigations before each command, for up to 300
+seconds by default. The remote command timeout is 60 seconds, so a page that never
+finishes loading also blocks `quit()`. VK limits page loading to 30 seconds. In
+`vk_browser_unavailable`, `load_event_fired=False` means that loading was cut short.
+
 `make docker-update` pulls the current branch, recreates the Compose project,
 and starts the dispatcher, light worker, HTTP worker, and Redis. The browser worker
 and Chrome belong to the optional `browser` profile and are excluded from a normal
