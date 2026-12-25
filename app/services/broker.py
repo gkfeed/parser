@@ -74,6 +74,9 @@ class BrokerService:
                     if task_key:
                         self._active_tasks.pop(task_key, None)
                     result = result_data.get("result")
+                    # Workers submit this literal for unexpected parser exceptions.
+                    if result == "failed":
+                        raise BrokerFeedUnavailable("parser_failed", None)
                     failure = None
                     if isinstance(result, str):
                         try:
