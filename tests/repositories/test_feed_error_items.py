@@ -33,6 +33,7 @@ class PollScenario:
     def __init__(self, sessions, feed):
         self.sessions = sessions
         self.feed = feed
+        self.broker_url = ""
         self.response = EMPTY
         self.task_ids = count(1)
         self.schedules = FeedParserRepository(sessions)
