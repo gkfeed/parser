@@ -12,15 +12,17 @@ from app.extensions.parsers.base import BaseFeed
 from app.models.feed_parser import FeedParser
 from app.parsers import PARSERS, ParserConfig
 from app.serializers.feed import Feed, FeedResult, Item
+from app.serializers.feed_error import build_feed_error_item
 from app.services.broker import (
     BrokerFeedUnavailable,
     BrokerNoWorker,
     BrokerService,
 )
-from app.services.repositories.feed_poll import FeedPollRepository
 from app.services.youtube.search import is_youtube_search_url
 
 logger = structlog.get_logger(__name__)
+
+_FAILURES_BEFORE_ERROR_ITEM = 3
 
 
 class FeedParserRepositoryProtocol(Protocol):
@@ -58,7 +60,6 @@ class Dispatcher:
         parsers: Mapping[ParserId, type[BaseFeed]]
         | Mapping[str, type[BaseFeed]] = PARSERS,
         broker_wait_timeout: int = 300,
-        feed_poll_repository: FeedPollRepository | None = None,
     ):
         self.broker = broker
         self.feed_parser_repository = feed_parser_repository
@@ -68,8 +69,8 @@ class Dispatcher:
             ParserId(parser_id): parser for parser_id, parser in parsers.items()
         }
         self.broker_wait_timeout = broker_wait_timeout
-        self.feed_poll_repository = feed_poll_repository
         self._failure_counts: dict[int, int] = {}
+        self._unavailable_counts: dict[int, int] = {}
 
     async def dispatch(self):
         feeds = await self.feed_repository.get_eligible(self.parsers.keys())
@@ -104,8 +105,7 @@ class Dispatcher:
             return
         except BrokerFeedUnavailable as exc:
             logger.warning("feed_unavailable", reason=exc.reason)
-            if self.feed_poll_repository:
-                await self.feed_poll_repository.record_failure(feed, exc.reason)
+            await self._count_unavailable(feed, exc.reason)
             if exc.retry_at is None:
                 await self._schedule_failure(feed.id)
                 return
@@ -124,6 +124,7 @@ class Dispatcher:
             await self._schedule_failure(feed.id)
             return
 
+        self._unavailable_counts.pop(feed.id, None)
         items = result.items
         received = len(items)
         policy = ParserConfig(feed.type, parser_cls).scheduling_policy
@@ -135,9 +136,6 @@ class Dispatcher:
             )
         elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
-
-        if self.feed_poll_repository:
-            await self.feed_poll_repository.record_success(feed)
 
         now = datetime.now(UTC)
         if result.retry_at is None:
@@ -152,6 +150,13 @@ class Dispatcher:
         await self.feed_parser_repository.upsert(feed.id, next_run_at)
         self._failure_counts.pop(feed.id, None)
         logger.info("feed_items_received", received=received, returned=len(items))
+
+    async def _count_unavailable(self, feed: Feed, reason: str) -> None:
+        count = self._unavailable_counts.get(feed.id, 0) + 1
+        if count == _FAILURES_BEFORE_ERROR_ITEM:
+            item = build_feed_error_item(feed, reason)
+            await self.items_repository.add_items_to_feed(feed, [item])
+        self._unavailable_counts[feed.id] = count
 
     async def _schedule_failure(self, feed_id: int) -> None:
         failure_count = self._failure_counts.get(feed_id, 0) + 1

@@ -5,11 +5,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.configs.db import engine
-from app.configs.env import FEED_POLL_NOTIFICATIONS
 
-PARSER_MINIMUM_MIGRATION_ID = (
-    "20261224083921" if FEED_POLL_NOTIFICATIONS else "20260904184133"
-)
+PARSER_MINIMUM_MIGRATION_ID = "20260904184133"
 
 
 class SchemaCompatibilityError(RuntimeError):

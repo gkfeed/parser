@@ -1,3 +1,7 @@
+from datetime import UTC, datetime
+
+from app.serializers.feed import Feed, Item
+
 _SAFE_REASONS = {
     "browser_challenge": "The source requires a browser verification check.",
     "browser_load_error": "The source page could not be loaded.",
@@ -14,5 +18,14 @@ _SAFE_REASONS = {
 }
 
 
-def describe_poll_failure(reason: str) -> str:
-    return _SAFE_REASONS.get(reason, "The parser could not read the source.")
+def build_feed_error_item(feed: Feed, reason: str) -> Item:
+    now = datetime.now(UTC)
+    return Item(
+        title=f"⚠️ {feed.title} is not updating",
+        text=_SAFE_REASONS.get(reason, "The parser could not read the source."),
+        date=now,
+        # The fragment lets clients tell this item from a publication.
+        link=f"{feed.url}#feed-error",
+        # At most one error item per feed a day, even after a dispatcher restart.
+        hash=f"feed-error:{now.date()}",
+    )
