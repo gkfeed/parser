@@ -87,7 +87,7 @@ class BrokerService:
                         raise BrokerFeedUnavailable(failure.reason, failure.retry_at)
                     raise BrokerError(f"Task failed: task_id={task_id}")
                 if asyncio.get_event_loop().time() - start_time > timeout:
-                    if status == "pending":
+                    if status in ("pending", "queued"):
                         raise BrokerNoWorker(task_id)
                     await self.cancel_task(task_id)
                     if task_key:
