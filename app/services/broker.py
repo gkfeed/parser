@@ -1,6 +1,7 @@
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -21,6 +22,10 @@ class BrokerError(Exception):
 
 class BrokerResultTooLarge(BrokerError):
     """The broker rejected a result with HTTP 413."""
+
+
+class BrokerTaskNotFound(BrokerError):
+    """The broker does not know the task, e.g. after its restart."""
 
 
 class BrokerNoWorker(BrokerError):
@@ -59,7 +64,7 @@ class BrokerService:
             if task_key:
                 self._active_tasks[task_key] = task_id
 
-        with bound_contextvars(task_id=task_id):
+        with bound_contextvars(task_id=task_id), self._forget_missing_task(task_key):
             logger.info("broker_task_queued")
             start_time = asyncio.get_event_loop().time()
             while True:
@@ -96,17 +101,32 @@ class BrokerService:
 
                 await asyncio.sleep(1)
 
+    @contextmanager
+    def _forget_missing_task(self, task_key: str | None) -> Generator[None]:
+        try:
+            yield
+        except BrokerTaskNotFound:
+            # The next call enqueues a new task. Other errors keep the ID, because
+            # the task may still be alive in the broker.
+            if task_key:
+                self._active_tasks.pop(task_key, None)
+            raise
+
     async def cancel_task(self, task_id: str) -> None:
         try:
             await self.http.delete(f"{self.broker_url}/cancel/{task_id}")
-        except HttpRequestError:
-            raise BrokerError("Failed to cancel task in broker")
+        except HttpRequestError as exc:
+            if exc.status == 404:
+                raise BrokerTaskNotFound(f"Task not found: task_id={task_id}") from exc
+            raise BrokerError("Failed to cancel task in broker") from exc
 
     async def get_task_data(self, task_id: str) -> dict:
         try:
             return await self.http.get_json(f"{self.broker_url}/result/{task_id}")
-        except HttpRequestError:
-            raise BrokerError("Failed to get task data from broker")
+        except HttpRequestError as exc:
+            if exc.status == 404:
+                raise BrokerTaskNotFound(f"Task not found: task_id={task_id}") from exc
+            raise BrokerError("Failed to get task data from broker") from exc
 
     async def enqueue(self, func: str, args: Sequence[Any]) -> str:
         try:
