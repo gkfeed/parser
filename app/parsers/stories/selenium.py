@@ -17,14 +17,16 @@ from app.services.media_upload import FallbackUploader
 from app.utils.datetime import constant_datetime
 from app.utils.logging import url_log_fields
 
-from .errors import unavailable
+from .errors import classify_error, unavailable
 from .page import StoriesPage
 
 logger = structlog.get_logger(__name__)
 
 
 class InstagramStoriesFeed(ItemsHashExtension, SeleniumParserExtension):
-    empty_result_delay = timedelta(minutes=5)
+    # Stories live for a day, so two polls a day cannot miss one.
+    empty_result_delay = timedelta(hours=12)
+    empty_results_before_error_item = 14
     success_result_delay = timedelta(days=1)
     _http_response_storage_time = timedelta(seconds=0)  # url is similar
     _selenium_wait_time = 10
@@ -81,6 +83,11 @@ class InstagramStoriesFeed(ItemsHashExtension, SeleniumParserExtension):
         ]
 
     def _extract_media_links(self, soup: Tag) -> list[str]:
+        error = soup.select_one(".search-result .error-message__text")
+        if error is not None and classify_error(error.get_text()) == "no_stories":
+            logger.info("stories_empty")
+            return []
+
         active_tab = soup.select_one(".search-result .tabs-component__button--active")
         if not isinstance(active_tab, Tag):
             raise self._unavailable("media_response_invalid")

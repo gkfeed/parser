@@ -36,8 +36,9 @@ def classify_error(message: str) -> str:
     ):
         return "upstream_error_page"
     if "no stories" in message:
-        # The source also uses this message for upstream failures.
-        return "empty_unverified"
+        return "no_stories"
+    if "download link not found" in message:
+        return "profile_lookup_failed"
     if "private" in message:
         return "private"
     if any(
@@ -55,7 +56,8 @@ def failure_reason(
     document_status: object,
     full_page_error: bool,
 ) -> str:
-    if error_kind in ("challenge_required", "authentication_required"):
+    # A private profile also disables the Stories tab, so its message wins.
+    if error_kind in ("challenge_required", "authentication_required", "private"):
         return error_kind
     if document_status == 401:
         return "authentication_required"
@@ -85,8 +87,8 @@ _TRANSIENT_REASONS = frozenset(
 
 
 def unavailable(feed_url: str, reason: str) -> FeedUnavailable:
-    # Deterministic source failures ("no stories", disabled Stories tab,
-    # challenges, layout changes) must not be polled every minute. Leaving
+    # Deterministic source failures (disabled Stories tab, challenges,
+    # layout changes) must not be polled every minute. Leaving
     # retry_at unset hands them to the dispatcher's escalating failure backoff.
     if reason in _TERMINAL_REASONS:
         retry_at = datetime.now(UTC) + timedelta(days=1)

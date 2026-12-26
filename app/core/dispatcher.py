@@ -18,11 +18,14 @@ from app.services.broker import (
     BrokerNoWorker,
     BrokerService,
 )
+from app.services.cache.storage.memory import MemoryStorage
+from app.services.cache.temporary import InvalidCache, TemporaryCacheService
 from app.services.youtube.search import is_youtube_search_url
 
 logger = structlog.get_logger(__name__)
 
 _FAILURES_BEFORE_ERROR_ITEM = 3
+_EMPTY_COUNT_STORAGE_TIME = timedelta(days=30)
 
 
 class FeedParserRepositoryProtocol(Protocol):
@@ -60,6 +63,7 @@ class Dispatcher:
         parsers: Mapping[ParserId, type[BaseFeed]]
         | Mapping[str, type[BaseFeed]] = PARSERS,
         broker_wait_timeout: int = 300,
+        empty_counts: TemporaryCacheService[int] | None = None,
     ):
         self.broker = broker
         self.feed_parser_repository = feed_parser_repository
@@ -71,6 +75,7 @@ class Dispatcher:
         self.broker_wait_timeout = broker_wait_timeout
         self._failure_counts: dict[int, int] = {}
         self._unavailable_counts: dict[int, int] = {}
+        self._empty_counts = empty_counts or TemporaryCacheService(MemoryStorage())
 
     async def dispatch(self):
         feeds = await self.feed_repository.get_eligible(self.parsers.keys())
@@ -137,6 +142,10 @@ class Dispatcher:
         elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
 
+        empty_limit = parser_cls.empty_results_before_error_item
+        if empty_limit is not None:
+            await self._count_empty(feed, empty_limit, received)
+
         now = datetime.now(UTC)
         if result.retry_at is None:
             next_run_at = now + delta
@@ -157,6 +166,21 @@ class Dispatcher:
             item = build_feed_error_item(feed, reason)
             await self.items_repository.add_items_to_feed(feed, [item])
         self._unavailable_counts[feed.id] = count
+
+    async def _count_empty(self, feed: Feed, limit: int, received: int) -> None:
+        key = f"feed-empty-results:{feed.id}"
+        if received:
+            self._empty_counts.set_with_expiry(key, 0, timedelta())
+            return
+        try:
+            count = self._empty_counts.get(key) + 1
+        except InvalidCache:
+            count = 1
+        if count == limit:
+            logger.warning("feed_repeatedly_empty", empty_results=count)
+            item = build_feed_error_item(feed, "repeated_empty_results")
+            await self.items_repository.add_items_to_feed(feed, [item])
+        self._empty_counts.set_with_expiry(key, count, _EMPTY_COUNT_STORAGE_TIME)
 
     async def _schedule_failure(self, feed_id: int) -> None:
         failure_count = self._failure_counts.get(feed_id, 0) + 1

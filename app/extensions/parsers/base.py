@@ -12,6 +12,8 @@ class BaseFeed:
     worker_kind = WorkerKind.HTTP
     empty_result_delay: ClassVar[timedelta] = timedelta(hours=1)
     success_result_delay: ClassVar[timedelta] = timedelta(days=1)
+    # Set this for sources that may answer "empty" when they are failing.
+    empty_results_before_error_item: ClassVar[int | None] = None
 
     def __init__(self, feed: Feed) -> None:
         self.feed = feed
