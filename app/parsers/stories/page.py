@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Literal, Never
+from typing import Literal
 
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
@@ -87,6 +87,7 @@ class StoriesPage:
         result_classes = (result.get_attribute("class") or "").split()
         if "error-message__text" in result_classes:
             self._check_error(result, "search_result")
+            return
         if (
             "tabs-component__button--disabled" in result_classes
             or not result.is_enabled()
@@ -123,6 +124,7 @@ class StoriesPage:
         )
         if isinstance(stories_result, WebElement):
             self._check_error(stories_result, "stories_media")
+            return
 
         self._dismiss_subscription_landing()
         self._load_all_media()
@@ -183,10 +185,11 @@ class StoriesPage:
         except TimeoutException as exc:
             raise self._browser_unavailable(stage, reason=f"{stage}_timeout") from exc
 
-    def _check_error(self, error: WebElement, stage: str) -> Never:
-        raise self._browser_unavailable(
-            stage, message=error.get_attribute("textContent") or ""
-        )
+    def _check_error(self, error: WebElement, stage: str) -> None:
+        message = error.get_attribute("textContent") or ""
+        if classify_error(message) == "no_stories":
+            return
+        raise self._browser_unavailable(stage, message=message)
 
     def _browser_context(self) -> BrowserSnapshot:
         return self.diagnostics.capture(

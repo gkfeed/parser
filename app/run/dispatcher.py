@@ -6,6 +6,8 @@ from app.configs.db import engine, session_factory
 from app.configs.env import BROKER_URL
 from app.core.dispatcher import Dispatcher
 from app.services.broker import BrokerService
+from app.services.cache.storage.redis import RedisStorage
+from app.services.cache.temporary import TemporaryCacheService
 from app.services.http import HttpService
 from app.services.repositories.feed import FeedRepository
 from app.services.repositories.feed_parser import FeedParserRepository
@@ -41,6 +43,8 @@ async def dispatch_broker() -> None:
         feed_parser_repository=FeedParserRepository(session_factory),
         feed_repository=FeedRepository(session_factory),
         items_repository=ItemsRepository(session_factory),
+        # Empty streaks last for days and must survive dispatcher restarts.
+        empty_counts=TemporaryCacheService(RedisStorage()),
     )
     try:
         async with HttpService.connection_pool():
