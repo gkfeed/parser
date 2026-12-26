@@ -2,10 +2,10 @@ from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.remote.client_config import ClientConfig
+from selenium.webdriver.remote.client_config import AuthType, ClientConfig
 from selenium.webdriver.remote.webdriver import WebDriver
 
-from app.configs.env import SELENIUM_DOCKER_URL
+from app.configs.env import BLOOD_BROWSER_TOKEN, BLOOD_BROWSER_URL, SELENIUM_DOCKER_URL
 from app.utils.is_in_docker import IS_IN_DOCKER
 from app.utils.selenium import GridWebDriver
 
@@ -21,6 +21,13 @@ _REMOTE_COMMAND_TIMEOUT_SECONDS = 60
 
 
 def get_driver() -> WebDriver:
+    if BLOOD_BROWSER_URL:
+        return webdriver.Remote(
+            BLOOD_BROWSER_URL,
+            options=webdriver.ChromeOptions(),
+            client_config=_remote_config(BLOOD_BROWSER_URL, BLOOD_BROWSER_TOKEN),
+        )
+
     if IS_IN_DOCKER:
         return _get_docker_driver()
 
@@ -43,14 +50,18 @@ def _get_docker_driver() -> WebDriver:
     return GridWebDriver(
         SELENIUM_DOCKER_URL,
         options=_get_chrome_options(),
-        client_config=ClientConfig(
-            remote_server_addr=SELENIUM_DOCKER_URL,
-            timeout=_REMOTE_COMMAND_TIMEOUT_SECONDS,
-            # urllib3 retries DELETE by default, multiplying a quit timeout.
-            init_args_for_pool_manager={
-                "init_args_for_pool_manager": {"retries": 0},
-            },
-        ),
+        client_config=_remote_config(SELENIUM_DOCKER_URL),
+    )
+
+
+def _remote_config(url: str, token: str = "") -> ClientConfig:
+    return ClientConfig(
+        remote_server_addr=url,
+        auth_type=AuthType.BEARER if token else AuthType.BASIC,
+        token=token,
+        timeout=_REMOTE_COMMAND_TIMEOUT_SECONDS,
+        # urllib3 retries DELETE by default, multiplying a quit timeout.
+        init_args_for_pool_manager={"init_args_for_pool_manager": {"retries": 0}},
     )
 
 

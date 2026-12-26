@@ -182,6 +182,41 @@ orphaned containers from the old configuration. On the local host, use
 `docker compose up -d --remove-orphans worker_light worker_http` after stopping
 the old workers, then `make docker-browser-start` if browser processing is needed.
 
+### Experimental Blood Browser
+
+To run the browser worker with [Blood Browser](https://github.com/context-dot-dev/blood-browser)
+0.1.1, set a random `BLOOD_BROWSER_TOKEN` in your local environment. Use Compose
+2.24.4+ and BuildKit. Target the worker explicitly so Compose only starts its
+dependencies. The overlay replaces the Chrome dependency with a private WebDriver
+service and publishes no ports.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.blood.yml --profile browser up -d --build worker_browser
+docker compose -f docker-compose.yml -f docker-compose.blood.yml --profile browser stop worker_browser blood
+```
+
+For an existing WebDriver server, set `BLOOD_BROWSER_URL` on the worker and
+`BLOOD_BROWSER_TOKEN` if authentication is enabled. Use a trusted private network.
+This switches every browser parser on that worker. Grid startup cleanup and the
+Chrome watchdog do not apply to Blood. Check each feed before deployment,
+particularly those using CDP commands. To switch back, stop the overlay, unset
+`BLOOD_BROWSER_URL` and run `make docker-browser-start`.
+
+To compare local servers, start each of the first two commands in its own
+terminal with `BLOOD_BROWSER_TOKEN` unset. Keep both bound to loopback.
+
+```bash
+chromedriver --port=19515
+blood-browser serve --webdriver --port=19222
+uv run --env-file tests/.env.test -m scripts.benchmark_browser
+uv run --env-file tests/.env.test -m scripts.benchmark_browser --hltv
+```
+
+The benchmark alternates browser order after one warm-up per browser. It times
+session creation through navigation, HTML retrieval and quit. It checks 500
+JavaScript-generated articles locally or the schedule heading on HLTV. It
+excludes server startup, HTML validation and feed parsing.
+
 ### Redis cache expiry
 
 Legacy temporary entries keep their `__timestamp` deadline and gain a Redis

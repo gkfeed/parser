@@ -4,7 +4,7 @@ from threading import Event
 
 import structlog
 
-from app.configs.env import SELENIUM_DOCKER_URL
+from app.configs.env import BLOOD_BROWSER_URL, SELENIUM_DOCKER_URL
 from app.configs.workers import browser_parsers
 from app.core.worker import run_worker
 from app.utils.is_in_docker import IS_IN_DOCKER
@@ -34,7 +34,7 @@ async def main() -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, stop)
 
-    if IS_IN_DOCKER:
+    if IS_IN_DOCKER and not BLOOD_BROWSER_URL:
         await prepare_grid(SELENIUM_DOCKER_URL)
 
     while True:

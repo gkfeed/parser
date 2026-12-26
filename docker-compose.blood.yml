@@ -1,0 +1,25 @@
+services:
+  worker_browser:
+    environment:
+      BLOOD_BROWSER_URL: http://blood:9222
+      BLOOD_BROWSER_TOKEN: ${BLOOD_BROWSER_TOKEN:?Set a private WebDriver token}
+    depends_on: !override
+      redis:
+        condition: service_started
+      blood:
+        condition: service_healthy
+  blood:
+    profiles: [browser]
+    build:
+      context: https://github.com/context-dot-dev/blood-browser.git#38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf
+      args:
+        VERSION: v0.1.1
+    command: ["serve", "--webdriver", "--host=0.0.0.0", "--port=9222"]
+    environment:
+      BLOOD_BROWSER_TOKEN: ${BLOOD_BROWSER_TOKEN:?Set a private WebDriver token}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
