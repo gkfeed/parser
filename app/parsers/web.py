@@ -13,7 +13,7 @@ class WebFeed(ItemsHashExtension, HttpParserExtension):
 
     @override
     async def _generate_hash(self, item: Item) -> str:
-        if item.guid:
+        if item.guid and not item.guid.isspace():
             return HashService.hash_str(item.guid)
         return HashService.hash_str(item.title + item.text)
 
