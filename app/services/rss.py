@@ -1,3 +1,5 @@
+import re
+from datetime import datetime
 from html import escape
 from typing import Literal
 from xml.etree import ElementTree
@@ -18,6 +20,28 @@ CONTENT_ENCODED = "{http://purl.org/rss/1.0/modules/content/}encoded"
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 RSS_1_NAMESPACE = "{http://purl.org/rss/1.0/}"
 RDF_ROOT = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF"
+# RFC 822 named zones have fixed offsets in RSS, independent of the host timezone.
+RSS_ZONE_OFFSETS = {
+    "UT": "+0000",
+    "GMT": "+0000",
+    "EST": "-0500",
+    "EDT": "-0400",
+    "CST": "-0600",
+    "CDT": "-0500",
+    "MST": "-0700",
+    "MDT": "-0600",
+    "PST": "-0800",
+    "PDT": "-0700",
+}
+
+
+def _parse_rss_date(value: str) -> datetime:
+    # A parenthesized label must not override an explicit numeric offset.
+    value = re.sub(r"([+-]\d{2}:?\d{2})\s*\([A-Z]{1,5}\)\s*$", r"\1", value)
+    parts = value.rsplit(maxsplit=1)
+    if len(parts) == 2 and parts[1] in RSS_ZONE_OFFSETS:
+        value = f"{parts[0]} {RSS_ZONE_OFFSETS[parts[1]]}"
+    return parse_datetime(value)
 
 
 class RSSParseError(ValueError):
@@ -117,7 +141,7 @@ def _parse_item(
         if not item[field].strip():
             raise ValueError(f"RSS item {index}: missing or empty {field}")
     try:
-        parse_datetime(item["pub_date"])
+        _parse_rss_date(item["pub_date"])
     except (ValueError, OverflowError) as exc:
         raise ValueError(f"RSS item {index}: invalid pubDate: {exc}") from exc
     return item
@@ -149,7 +173,7 @@ class RSSParser:
                 title=item["title"],
                 link=item["link"],
                 text=item["description"],
-                date=parse_datetime(item["pub_date"]),
+                date=_parse_rss_date(item["pub_date"]),
                 guid=item.get("guid", "") if include_guid else None,
             )
             for item in feed
