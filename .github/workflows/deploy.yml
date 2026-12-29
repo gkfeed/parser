@@ -2,10 +2,10 @@ name: Deploy
 on:
   push:
     branches:
-      - master
+      - prod
   pull_request:
     branches:
-      - master
+      - dev
   workflow_dispatch:
 jobs:
   checks:
@@ -29,14 +29,20 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: checks
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/prod'
     steps:
       - name: Deploy with SSH
         uses: fifsky/ssh-action@58b3c484be9c20cf118fd3b939a6d2cb3c769512 # v0.0.6
         with:
           command: |
+            set -e
             cd github/gkfeed/parser
-            make docker-update
+            git fetch origin refs/heads/prod:refs/remotes/origin/prod
+            test "$(git rev-parse origin/prod)" = "${{ github.sha }}"
+            git switch prod
+            git merge --ff-only origin/prod
+            test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+            make docker-rebuild
           host: ${{ secrets.HOST }}
           user: ${{ secrets.USER_NAME }}
           key: ${{ secrets.PRIVATE_KEY }}

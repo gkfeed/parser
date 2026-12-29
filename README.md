@@ -1,6 +1,16 @@
 # parser
 gkfeed parser
 
+## Branches and releases
+
+Start work from the latest `origin/dev` and open pull requests against `dev`.
+For an approved release, run `make merge-to-prod`. It fast-forwards `prod`
+to the latest published `dev` without switching your local branch. If the
+branches have diverged, the command stops. Reconcile them in `dev` first.
+
+A push to `prod` runs checks and deploys the checked commit. Manual deployments
+also require selecting `prod`.
+
 ## Kleinanzeigen search links
 
 Kleinanzeigen search links are unsupported. Public search pages expose listing

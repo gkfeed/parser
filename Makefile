@@ -1,11 +1,12 @@
 PYTHON = .venv/bin/python
 PRODUCTION_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.production.yml
 
-merge-to-master:
-	git checkout master
-	git merge dev
-	git push
-	git checkout dev
+.DEFAULT_GOAL := test
+
+merge-to-prod:
+	git fetch origin refs/heads/dev:refs/remotes/origin/dev refs/heads/prod:refs/remotes/origin/prod
+	git merge-base --is-ancestor origin/prod origin/dev
+	git push origin refs/remotes/origin/dev:refs/heads/prod
 
 test:
 ifdef FILE
@@ -43,7 +44,7 @@ else
 	$(PYTHON) -m pytest --pdb
 endif
 
-.PHONY: merge-to-master test test-integration debug format docker-update docker-browser-start docker-browser-stop docker-restart-workers
+.PHONY: merge-to-prod test test-integration debug format docker-update docker-rebuild docker-browser-start docker-browser-stop docker-restart-workers
 
 init-dev:
 	uv sync --all-extras
@@ -70,7 +71,10 @@ else
 endif
 
 docker-update:
-	git fetch && git pull
+	git pull --ff-only
+	$(MAKE) docker-rebuild
+
+docker-rebuild:
 	$(PRODUCTION_COMPOSE) stop
 	$(PRODUCTION_COMPOSE) rm -f
 	$(PRODUCTION_COMPOSE) build
