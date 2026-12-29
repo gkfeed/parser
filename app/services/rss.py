@@ -104,7 +104,7 @@ def _description(
             else ""
         ),
     }
-    return next((sources[source] for source in priority if sources[source]), "")
+    return next((sources[source] for source in priority if sources[source].strip()), "")
 
 
 def _item_elements(root: ElementTree.Element) -> list[ElementTree.Element]:
