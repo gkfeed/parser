@@ -67,6 +67,7 @@ class BrokerService:
         with bound_contextvars(task_id=task_id), self._forget_missing_task(task_key):
             logger.info("broker_task_queued")
             start_time = asyncio.get_event_loop().time()
+            claimed = False
             while True:
                 result_data = await self.get_task_data(task_id)
                 status = result_data.get("status")
@@ -91,8 +92,14 @@ class BrokerService:
                     if failure is not None:
                         raise BrokerFeedUnavailable(failure.reason, failure.retry_at)
                     raise BrokerError(f"Task failed: task_id={task_id}")
+                unclaimed = status in ("pending", "queued")
+                if not unclaimed and not claimed:
+                    # Time in the queue must not shorten processing, or the broker
+                    # rejects the result of a task that a worker is still running.
+                    claimed = True
+                    start_time = asyncio.get_event_loop().time()
                 if asyncio.get_event_loop().time() - start_time > timeout:
-                    if status in ("pending", "queued"):
+                    if unclaimed:
                         raise BrokerNoWorker(task_id)
                     await self.cancel_task(task_id)
                     if task_key:
