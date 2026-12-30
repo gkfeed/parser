@@ -57,6 +57,23 @@ class HttpService:
 
     @classmethod
     @asynccontextmanager
+    async def websocket(
+        cls,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> AsyncGenerator[aiohttp.ClientWebSocketResponse]:
+        try:
+            async with (
+                _session() as session,
+                session.ws_connect(url, headers=headers) as websocket,
+            ):
+                yield websocket
+        except (ClientError, TimeoutError) as exc:
+            raise HttpRequestError(status=getattr(exc, "status", None)) from exc
+
+    @classmethod
+    @asynccontextmanager
     async def _request(
         cls,
         method: HTTPMethod,

@@ -19,6 +19,8 @@ pytestmark = pytest.mark.integration
 CRAWLER = "/example/"
 API = "/api/v1/users/web_profile_info/"
 FEED = "/api/v1/feed/user/example/username/"
+CONNECT = "/connect/"
+SOCKET = "/socket.io/"
 EMBED = "/p/Ab_1/embed/captioned/"
 IMAGE = "https://cdn.example/image.jpg"
 SECOND_IMAGE = "https://cdn.example/second.jpg"
@@ -63,6 +65,7 @@ class LocalInstagram:
     base_url: str = ""
     responses: dict = field(default_factory=dict)
     requests: Counter = field(default_factory=Counter)
+    search: dict = field(default_factory=dict)
     service: InstagramService = field(
         default_factory=lambda: InstagramService(
             "example", TemporaryCacheService[bytes](MemoryStorage())
@@ -77,11 +80,28 @@ class LocalInstagram:
 async def instagram_server(monkeypatch):
     local = LocalInstagram()
 
+    async def handle_socket(request, payload):
+        socket = web.WebSocketResponse()
+        await socket.prepare(request)
+        await socket.send_str('0{"sid":"local-socket"}')
+        if await socket.receive_str() != "40":
+            return socket
+        await socket.send_str('40{"sid":"local-client"}')
+        packet = await socket.receive_str()
+        if not packet.startswith("42"):
+            return socket
+        event, local.search = json.loads(packet[2:])
+        if event == "search":
+            await socket.send_str("42" + json.dumps(["searchResult", {"data": payload}]))
+        return socket
+
     async def handle(request):
         local.requests[request.path] += 1
         status, body, headers = local.responses.get(
             request.path, (503, "unavailable", {})
         )
+        if request.path == SOCKET and status == 200:
+            return await handle_socket(request, body)
         if isinstance(body, (dict, list)):
             return web.json_response(body, status=status, headers=headers)
         return web.Response(text=body, status=status, headers=headers)
@@ -95,6 +115,10 @@ async def instagram_server(monkeypatch):
     local.base_url = f"http://127.0.0.1:{runner.addresses[0][1]}"
     # Redirect only the remote boundary. HTTP, adapters and cooldown storage are real.
     monkeypatch.setattr(InstagramService, "_base_url", local.base_url)
+    monkeypatch.setattr(InstagramService, "_viewer_base_url", local.base_url)
+    monkeypatch.setattr(
+        InstagramService, "_viewer_media_url", f"{local.base_url}/img.php"
+    )
     try:
         yield local
     finally:
