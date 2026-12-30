@@ -5,9 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from time import monotonic
+from time import monotonic, time
 from typing import ClassVar
-from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 import structlog
@@ -232,125 +231,76 @@ class InstagramService:
         )
 
     async def _get_viewer_profile(self) -> InstagramProfile | None:
-        token = await self._get_viewer_token()
-        if token is None:
-            return None
+        base = self._viewer_base_url
         headers = {
             **self._headers,
             "Accept": "application/json",
-            "Referer": f"{self._viewer_base_url}/{self._username}/",
+            "Referer": f"{base}/{self._username}/",
         }
-        try:
-            async with (
-                asyncio.timeout(self._viewer_timeout),
-                HttpService.websocket(
-                    self._viewer_websocket_url(), headers=headers
-                ) as websocket,
-            ):
-                payload = await self._search_viewer(websocket, token)
-        except TimeoutError as exc:
-            self._log_failure("viewer", "network", exception_type=type(exc).__name__)
-            return None
-        except HttpRequestError as exc:
-            self._log_failure(
-                "viewer",
-                "network",
-                status=exc.status,
-                exception_type=type(exc.__cause__ or exc).__name__,
-            )
-            return None
-        except InstagramResponseError as exc:
-            self._log_failure("viewer", str(exc))
-            return None
-        return self._adapt_profile(
-            "viewer",
-            lambda adapter: adapter.viewer(payload, self._viewer_media_url),
-        )
-
-    async def _get_viewer_token(self) -> str | None:
-        response = await self._get_response(
-            f"{self._viewer_base_url}/connect/",
-            {
-                **self._headers,
-                "Accept": "application/json",
-                "Referer": f"{self._viewer_base_url}/{self._username}/",
-            },
-            "viewer",
-        )
+        response = await self._get_response(f"{base}/connect/", headers, "viewer")
         if response is None:
             return None
         if not 200 <= response.status < 300:
             self._log_failure("viewer", "http_error")
             return None
+
         try:
-            payload = json.loads(response.content)
-        except (ValueError, RecursionError):
+            auth = json.loads(response.content)
+            token = auth.get("token") if isinstance(auth, dict) else None
+            if not isinstance(token, str) or not token.strip():
+                raise InstagramResponseError("invalid_token")
+            async with (
+                asyncio.timeout(self._viewer_timeout),
+                HttpService.websocket(
+                    f"{base}/socket.io/?EIO=4&transport=websocket", headers=headers
+                ) as socket,
+            ):
+                data = await self._search_viewer(socket, token)
+        except (HttpRequestError, TimeoutError) as exc:
+            self._log_failure("viewer", "network", exception_type=type(exc).__name__)
+            return None
+        except InstagramResponseError as exc:
+            self._log_failure("viewer", str(exc))
+            return None
+        except (ValueError, RecursionError, aiohttp.WSMessageTypeError):
             self._log_failure("viewer", "invalid_response")
             return None
-        token = payload.get("token") if isinstance(payload, dict) else None
-        if not isinstance(token, str) or not token.strip():
-            self._log_failure("viewer", "invalid_token")
-            return None
-        return token
-
-    @classmethod
-    def _viewer_websocket_url(cls) -> str:
-        parsed = urlsplit(cls._viewer_base_url)
-        scheme = "wss" if parsed.scheme == "https" else "ws"
-        path = f"{parsed.path.rstrip('/')}/socket.io/"
-        return urlunsplit((scheme, parsed.netloc, path, "EIO=4&transport=websocket", ""))
+        return self._adapt_profile(
+            "viewer", lambda adapter: adapter.viewer(data, self._viewer_media_url)
+        )
 
     async def _search_viewer(
-        self, websocket: aiohttp.ClientWebSocketResponse, token: str
-    ) -> dict[str, object]:
-        opened = await self._receive_viewer(websocket)
-        if not opened.startswith("0"):
+        self, socket: aiohttp.ClientWebSocketResponse, token: str
+    ) -> object:
+        # Engine.IO open, then Socket.IO connect and search on the default namespace.
+        if not (await socket.receive_str()).startswith("0"):
             raise InstagramResponseError("viewer_handshake_failed")
-        await websocket.send_str("40")
-        while True:
-            packet = await self._receive_viewer(websocket)
-            if packet == "2":
-                await websocket.send_str("3")
-                continue
-            if packet.startswith("40"):
-                break
-            if packet.startswith("44"):
-                raise InstagramResponseError("viewer_connect_failed")
+        await socket.send_str("40")
+        await self._viewer_packet(socket, "40")
         search = {
             "username": self._username,
-            "date": int(datetime.now(UTC).timestamp() * 1000),
+            "date": int(time() * 1000),
             "token": token,
             "serverType": "posts",
         }
-        await websocket.send_str("42" + json.dumps(["search", search]))
+        await socket.send_str("42" + json.dumps(["search", search]))
         while True:
-            packet = await self._receive_viewer(websocket)
-            if packet == "2":
-                await websocket.send_str("3")
-                continue
-            if not packet.startswith("42"):
-                continue
-            try:
-                event = json.loads(packet[2:])
-            except (ValueError, RecursionError) as exc:
-                raise InstagramResponseError("invalid_response") from exc
+            event = json.loads(await self._viewer_packet(socket, "42"))
             if not isinstance(event, list) or len(event) < 2:
                 raise InstagramResponseError("invalid_response")
-            if event[0] != "searchResult":
-                continue
-            payload = event[1]
-            if not isinstance(payload, dict) or not isinstance(
-                payload.get("data"), dict
-            ):
-                raise InstagramResponseError("invalid_response")
-            return payload
+            if event[0] == "searchResult":
+                return event[1]
 
     @staticmethod
-    async def _receive_viewer(websocket: aiohttp.ClientWebSocketResponse) -> str:
-        message = await websocket.receive()
-        if message.type != aiohttp.WSMsgType.TEXT:
-            raise InstagramResponseError("viewer_disconnected")
-        return message.data
+    async def _viewer_packet(socket: aiohttp.ClientWebSocketResponse, prefix: str) -> str:
+        while True:
+            packet = await socket.receive_str()
+            if packet.startswith(prefix):
+                return packet[len(prefix):]
+            if packet == "2":
+                await socket.send_str("3")
+            if packet.startswith(("41", "44")) or packet == "1":
+                raise InstagramResponseError("viewer_disconnected")
 
     async def _get_api_json(
         self, url: str, headers: dict[str, str], source: str

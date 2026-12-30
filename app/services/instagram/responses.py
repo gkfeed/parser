@@ -328,85 +328,52 @@ class InstagramResponseAdapter:
         }
         return self._classify_profile(user, timeline)
 
-    def viewer(
-        self, payload: dict[str, object], media_proxy_url: str
-    ) -> InstagramProfile:
-        data = payload.get("data")
+    def viewer(self, payload: object, media_proxy_url: str) -> InstagramProfile:
+        data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, dict):
             raise InstagramResponseError("invalid_response")
-        status = data.get("status")
-        code = data.get("code")
-        self.details.update(
-            viewer_status=status if status in ("success", "error") else "other",
-            viewer_code=code if type(code) is int else None,
-            server_type=data.get("serverType")
-            if data.get("serverType")
-            in ("posts", "stories", "user-info", "stories-posts")
-            else "other",
-        )
-        if status == "error":
+        if data.get("status") == "error":
+            code = data.get("code")
             if code == 403:
                 self.details["is_private"] = True
                 return InstagramProfile((), "private")
-            raise InstagramResponseError(
-                "not_found" if code == 404 else "viewer_error"
-            )
-        if status != "success":
+            raise InstagramResponseError("not_found" if code == 404 else "viewer_error")
+        if data.get("status") != "success":
             raise InstagramResponseError("invalid_response")
         if not self._matches_username(data):
             raise InstagramResponseError("profile_mismatch")
         user = data.get("user")
-        if not isinstance(user, dict) or not self._matches_username(user):
-            raise InstagramResponseError("missing_profile")
-        if type(user.get("is_private")) is not bool:
-            raise InstagramResponseError("invalid_profile")
-        if user["is_private"]:
-            self.details["is_private"] = True
-            return InstagramProfile((), "private")
+        if not isinstance(user, dict) or user.get("is_private") is True:
+            return self._classify_profile(user, None)
         edges = user.get("edges")
-        if not isinstance(edges, list) or any(
-            not isinstance(edge, dict) for edge in edges
-        ):
+        if not isinstance(edges, list):
             raise InstagramResponseError("invalid_timeline")
         timeline = {
+            "count": user.get("edges_count"),
             "edges": [
                 {"node": self._viewer_node(edge, media_proxy_url)} for edge in edges
             ],
-            "page_info": {"has_next_page": False},
         }
-        normalized_user = {**user, "media_count": user.get("edges_count")}
-        return self._classify_profile(normalized_user, timeline)
+        return self._classify_profile(user, timeline)
 
     @classmethod
-    def _viewer_node(cls, edge: dict, media_proxy_url: str) -> dict[str, object]:
-        return {
-            "shortcode": cls._viewer_shortcode(edge),
-            "display_url": cls._viewer_media_url(
-                edge.get("display_url") or edge.get("thumbnail_src"), media_proxy_url
-            ),
-        }
-
-    @classmethod
-    def _viewer_shortcode(cls, node: dict) -> str:
-        identifier = node.get("id")
-        if isinstance(identifier, str) and identifier.isdecimal():
-            return cls._shortcode_from_id(identifier)
-        if isinstance(identifier, str) and re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
-            return identifier
-        shortcode = cls._get_shortcode(node)
-        if shortcode is None:
-            raise InstagramResponseError("invalid_shortcode")
-        return shortcode
-
-    @classmethod
-    def _viewer_media_url(cls, token: object, media_proxy_url: str) -> str:
-        if not isinstance(token, str) or not token.strip():
+    def _viewer_node(cls, edge: object, media_proxy_url: str) -> dict:
+        if not isinstance(edge, dict):
+            raise InstagramResponseError("invalid_timeline")
+        url = edge.get("display_url") or edge.get("thumbnail_src")
+        if not isinstance(url, str) or not url.strip():
             raise InstagramResponseError("invalid_media_url")
-        if token.startswith(("http://", "https://")):
-            return cls._validate_url(token)
-        base_url = cls._validate_url(media_proxy_url)
-        separator = "&" if "?" in base_url else "?"
-        return f"{base_url}{separator}{urlencode({'url': token})}"
+        if not url.startswith(("http://", "https://")):
+            url = f"{media_proxy_url}?{urlencode({'url': url})}"
+        # The viewer uses id for both numeric media IDs and shortcodes.
+        identifier = edge.get("id")
+        if isinstance(identifier, str) and identifier.isdecimal():
+            return {"pk": identifier, "display_url": url}
+        if not isinstance(identifier, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]+", identifier
+        ):
+            identifier = cls._get_shortcode(edge)
+        return {"shortcode": identifier, "display_url": url}
 
     @staticmethod
     def _get_shortcode(node: dict) -> str | None:
@@ -424,10 +391,6 @@ class InstagramResponseAdapter:
             media_id = str(media_id)
         if not isinstance(media_id, str) or not media_id.isdecimal():
             return None
-        return InstagramResponseAdapter._shortcode_from_id(media_id)
-
-    @staticmethod
-    def _shortcode_from_id(media_id: str) -> str:
         alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         try:
             number = int(media_id)
