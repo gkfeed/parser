@@ -154,3 +154,38 @@ async def test_active_cooldown_skips_only_affected_source(instagram_server):
     assert event["cooldown_remaining_seconds"] > 0
     assert local.requests[API] == 0
     assert local.requests[FEED] == 1
+
+
+async def test_gated_existing_profile_is_reported_as_restricted(instagram_server):
+    local = instagram_server
+    description = "2M Followers, 289 Following, 156 Posts - Example (&#064;example)"
+    local.respond(
+        CRAWLER,
+        crawler_page(
+            "PolarisLoggedOutMobileGatedBlockRoot.react",
+            markup=f'<meta property="og:description" content="{description}">',
+        ),
+    )
+
+    with pytest.raises(FeedUnavailable) as raised:
+        await local.service.get_media()
+
+    assert raised.value.reason == "restricted_profile"
+    assert raised.value.retry_at is not None
+    assert local.requests[API] == local.requests[FEED] == 1
+
+
+async def test_gated_existing_profile_still_falls_back_to_valid_api(instagram_server):
+    local = instagram_server
+    local.respond(
+        CRAWLER,
+        crawler_page(
+            "PolarisLoggedOutMobileGatedBlockRoot.react",
+            markup='<meta property="og:description" content="Example (@example)">',
+        ),
+    )
+    local.respond(API, api_profile([POST]))
+
+    media = await local.service.get_media()
+
+    assert media == [InstagramMedia(IMAGE, f"{local.base_url}/p/Ab_1/")]

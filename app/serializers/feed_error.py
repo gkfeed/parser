@@ -41,6 +41,9 @@ _SAFE_REASONS = {
         "The source has reported no content many times in a row. "
         "The profile may be inactive, or the source may be failing."
     ),
+    "restricted_profile": (
+        "This profile exists, but Instagram shows its posts only to logged-in users."
+    ),
     "rss_html_response": "The source returned a web page instead of an RSS feed.",
     "rss_invalid_document": "The source returned an invalid RSS feed.",
     "search_result_timeout": "The stories service did not answer in time.",

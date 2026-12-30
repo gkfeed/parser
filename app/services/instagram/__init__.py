@@ -98,8 +98,22 @@ class InstagramService:
             retry_at=retry_at.isoformat() if retry_at else None,
             duration_seconds=round(monotonic() - started, 3),
         )
+        if self._is_restricted_profile():
+            raise FeedUnavailable(
+                f"{self._base_url}/{self._username}/",
+                "restricted_profile",
+                datetime.now(UTC) + timedelta(days=1),
+            )
         raise FeedUnavailable(
             f"{self._base_url}/{self._username}/", "profile_unavailable", retry_at
+        )
+
+    def _is_restricted_profile(self) -> bool:
+        # The gate alone proves nothing about the account. Metadata naming it
+        # shows that the profile exists and only its posts require a login.
+        return (
+            self._source_outcomes.get("crawler") == "logged_out_gate"
+            and self._source_details["crawler"].get("description_names_profile") is True
         )
 
     def _log_failure(self, source: str, reason: str, **details: object) -> None:
