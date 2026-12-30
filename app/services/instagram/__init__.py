@@ -1,12 +1,12 @@
 import asyncio
 import json
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from time import monotonic, time
-from typing import ClassVar
+from typing import ClassVar, Self
 
 import aiohttp
 import structlog
@@ -31,11 +31,36 @@ class InstagramMedia:
     post_url: str
 
 
+@dataclass(frozen=True)
+class InstagramAnchor:
+    """A post that leads to its author's profile, whatever its current username."""
+
+    prefix: ClassVar[str] = "instagram-post:"
+    user_id: str
+    shortcode: str
+
+    @classmethod
+    def from_marker(cls, marker: str) -> Self:
+        user_id, shortcode = marker.removeprefix(cls.prefix).split(":")
+        return cls(user_id, shortcode)
+
+    @property
+    def marker(self) -> str:
+        return f"{self.prefix}{self.user_id}:{self.shortcode}"
+
+
+class InstagramProfileRenamed(Exception):
+    def __init__(self, username: str) -> None:
+        super().__init__(username)
+        self.username = username
+
+
 class InstagramService:
     _base_url = "https://www.instagram.com"
     _app_id = "936619743392459"
     _profile_feed_count = 12
     _max_media_items = 30
+    _max_owner_lookups = 3
     _viewer_base_url = "https://insta-stories-viewer.com"
     _viewer_media_url = "https://cdn.insta-stories-viewer.com/img.php"
     _viewer_timeout = 15.0
@@ -52,8 +77,15 @@ class InstagramService:
         "Accept-Language": "en-US,en;q=0.9",
     }
 
-    def __init__(self, username: str, cache: TemporaryCacheService[bytes]) -> None:
+    def __init__(
+        self,
+        username: str,
+        cache: TemporaryCacheService[bytes],
+        known_anchors: Sequence[InstagramAnchor] = (),
+    ) -> None:
         self._username = username
+        self._known_anchors = known_anchors
+        self.anchors: list[InstagramAnchor] = []
         self._cache = cache
         self._retry_times: list[datetime] = []
         self._logger = logger.bind(username=username)
@@ -61,6 +93,57 @@ class InstagramService:
         self._source_outcomes: dict[str, str] = {}
 
     async def get_media(self) -> list[InstagramMedia]:
+        try:
+            return await self._get_profile_media()
+        except FeedUnavailable as exc:
+            if exc.reason not in ("profile_unavailable", "username_reassigned"):
+                raise
+            username = await self._find_current_username()
+            if username is None:
+                raise
+            raise InstagramProfileRenamed(username) from exc
+
+    async def _find_current_username(self) -> str | None:
+        # Some posts are gone or belong to a co-author. Random picks let retries
+        # reach the others.
+        count = min(len(self._known_anchors), self._max_owner_lookups)
+        for anchor in random.sample(self._known_anchors, count):
+            username = await self._get_post_owner(anchor)
+            if username is None:
+                continue
+            if username.casefold() == self._username.casefold():
+                return None
+            self._logger.info("instagram_profile_renamed", new_username=username)
+            return username
+        return None
+
+    async def _get_post_owner(self, anchor: InstagramAnchor) -> str | None:
+        source = "post-owner"
+        response = await self._get_response(
+            f"{self._base_url}/p/{anchor.shortcode}/", self._crawler_headers, source
+        )
+        if response is None:
+            return None
+        if not 200 <= response.status < 300:
+            self._log_failure(source, "http_error")
+            return None
+        adapter = InstagramResponseAdapter(
+            self._username, self._source_details.setdefault(source, {})
+        )
+        try:
+            return adapter.post_owner(
+                response.content, anchor.shortcode, anchor.user_id
+            )
+        except InstagramResponseError as exc:
+            self._log_failure(source, str(exc))
+            return None
+
+    def _is_reassigned(self, profile: InstagramProfile) -> bool:
+        if profile.user_id is None or not self._known_anchors:
+            return False
+        return all(anchor.user_id != profile.user_id for anchor in self._known_anchors)
+
+    async def _get_profile_media(self) -> list[InstagramMedia]:
         self._retry_times.clear()
         self._source_details.clear()
         self._source_outcomes.clear()
@@ -82,6 +165,17 @@ class InstagramService:
                 fallback_used=source != "crawler",
                 **self._source_details.get(source, {}),
             )
+            if self._is_reassigned(profile):
+                raise FeedUnavailable(
+                    f"{self._base_url}/{self._username}/",
+                    "username_reassigned",
+                    datetime.now(UTC) + timedelta(days=1),
+                )
+            if profile.user_id is not None:
+                self.anchors = [
+                    InstagramAnchor(profile.user_id, post.shortcode)
+                    for post in profile.posts
+                ]
             if profile.state == "private":
                 raise FeedUnavailable(
                     f"{self._base_url}/{self._username}/",

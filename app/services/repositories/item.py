@@ -14,6 +14,7 @@ from ._base import BaseRepository
 logger = structlog.get_logger(__name__)
 _BASELINE_PREFIX = "baseline:"
 _BASELINE_LOCK_NAMESPACE = 0x595453
+_MARKERS_LIMIT = 12
 
 
 class ItemsRepository(BaseRepository):
@@ -66,6 +67,31 @@ class ItemsRepository(BaseRepository):
         )
         # Return items that passed the hash check, even if their row already exists.
         return unseen_items
+
+    async def get_markers(self, feed: Feed, prefix: str) -> list[str]:
+        async with self._session_factory() as session:
+            result = await session.scalars(
+                select(ItemHash.hash)
+                .where(ItemHash.feed_id == feed.id, ItemHash.hash.startswith(prefix))
+                .order_by(ItemHash.id.desc())
+                .limit(_MARKERS_LIMIT)
+            )
+            return list(result)
+
+    async def add_markers(self, feed: Feed, markers: list[str]) -> None:
+        async with self._session_factory() as session, session.begin():
+            result = await session.scalars(
+                select(ItemHash.hash).where(
+                    ItemHash.feed_id == feed.id, ItemHash.hash.in_(markers)
+                )
+            )
+            new_markers = dict.fromkeys(reversed(markers))
+            for known in result:
+                new_markers.pop(known, None)
+            # Row IDs keep the order, so the newest marker goes in last.
+            for marker in new_markers:
+                session.add(ItemHash(hash=marker, feed_id=feed.id))
+                await session.flush()
 
     @staticmethod
     async def _get_or_create_baseline(

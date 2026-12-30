@@ -13,6 +13,8 @@ class Feed(BaseModel):
     title: str
     url: str
     type: ParserId
+    # What earlier successful polls learned about the source, newest first.
+    markers: list[str] = []
 
 
 class Item(BaseModel):
@@ -33,3 +35,4 @@ class FeedFailure(BaseModel):
 class FeedResult(BaseModel):
     items: list[Item]
     retry_at: AwareDatetime | None = None
+    markers: list[str] = []

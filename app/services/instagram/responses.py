@@ -25,6 +25,8 @@ class InstagramPost:
 class InstagramProfile:
     posts: tuple[InstagramPost, ...]
     state: Literal["media", "empty", "private"]
+    # The permanent account ID (pk). Other IDs in the payloads are not comparable.
+    user_id: str | None = None
 
 
 class InstagramResponseAdapter:
@@ -45,20 +47,10 @@ class InstagramResponseAdapter:
 
     def crawler(self, content: bytes) -> InstagramProfile:
         soup = BeautifulSoup(content, "html.parser")
-        objects: list[dict] = []
-        invalid_json_scripts = 0
-        for script in soup.find_all("script", {"type": "application/json"}):
-            if not isinstance(script, Tag) or not script.string:
-                continue
-            try:
-                objects.extend(self._iter_dicts(json.loads(script.string)))
-            except (ValueError, RecursionError):
-                invalid_json_scripts += 1
-                continue
+        objects = list(self._iter_page_objects(soup))
 
         self.details.update(
             json_objects=len(objects),
-            invalid_json_scripts=invalid_json_scripts,
             description_present=soup.find("meta", {"property": "og:description"})
             is not None,
             description_names_profile=self._profile_description(soup) is not None,
@@ -108,7 +100,7 @@ class InstagramResponseAdapter:
             raise InstagramResponseError("missing_profile")
         if user["is_private"]:
             self.details["is_private"] = True
-            return InstagramProfile((), "private")
+            return InstagramProfile((), "private", self._user_id(user))
 
         user_ids = {str(user[key]) for key in ("id", "pk") if user.get(key) is not None}
         timelines = [
@@ -127,6 +119,37 @@ class InstagramResponseAdapter:
         # The crawler publishes the post count in metadata, separately from the
         # profile JSON. Only use metadata that names the requested account.
         return self._classify_profile(user, timeline, self._metadata_count(soup))
+
+    def post_owner(self, content: bytes, shortcode: str, user_id: str) -> str:
+        """Return the current username of the account that owns the post."""
+        soup = BeautifulSoup(content, "html.parser")
+        for value in self._iter_page_objects(soup):
+            if shortcode not in (value.get("code"), value.get("shortcode")):
+                continue
+            user = value.get("user") or value.get("owner")
+            if not isinstance(user, dict) or self._user_id(user) is None:
+                continue
+            # Joint posts also appear in the timelines of their other authors.
+            if self._user_id(user) != user_id:
+                raise InstagramResponseError("owner_mismatch")
+            username = user.get("username")
+            if not isinstance(username, str) or not re.fullmatch(
+                r"[A-Za-z0-9._]{1,30}", username
+            ):
+                raise InstagramResponseError("invalid_username")
+            return username
+        raise InstagramResponseError("missing_owner")
+
+    def _iter_page_objects(self, soup: BeautifulSoup) -> Iterator[dict]:
+        invalid_json_scripts = 0
+        for script in soup.find_all("script", {"type": "application/json"}):
+            if not isinstance(script, Tag) or not script.string:
+                continue
+            try:
+                yield from self._iter_dicts(json.loads(script.string))
+            except (ValueError, RecursionError):
+                invalid_json_scripts += 1
+        self.details["invalid_json_scripts"] = invalid_json_scripts
 
     def _profile_description(self, soup: BeautifulSoup) -> str | None:
         description = soup.find("meta", {"property": "og:description"})
@@ -228,6 +251,11 @@ class InstagramResponseAdapter:
             and username.casefold() == self._username.casefold()
         )
 
+    @staticmethod
+    def _user_id(user: dict) -> str | None:
+        user_id = str(user.get("pk"))
+        return user_id if user_id.isdecimal() else None
+
     def _classify_profile(
         self,
         user: object,
@@ -236,9 +264,10 @@ class InstagramResponseAdapter:
     ) -> InstagramProfile:
         if not isinstance(user, dict) or not self._matches_username(user):
             raise InstagramResponseError("missing_profile")
+        user_id = self._user_id(user)
         if user.get("is_private") is True:
             self.details["is_private"] = True
-            return InstagramProfile((), "private")
+            return InstagramProfile((), "private", user_id)
         if not isinstance(timeline, dict) or not isinstance(
             timeline.get("edges"), list
         ):
@@ -285,7 +314,9 @@ class InstagramResponseAdapter:
             raise InstagramResponseError("invalid_timeline")
         if edges:
             return InstagramProfile(
-                tuple(self._parse_post(edge["node"]) for edge in edges), "media"
+                tuple(self._parse_post(edge["node"]) for edge in edges),
+                "media",
+                user_id,
             )
         if (
             user.get("is_private") is False
@@ -293,7 +324,7 @@ class InstagramResponseAdapter:
             and all(count == 0 for count in counts.values())
             and has_next_page is not True
         ):
-            return InstagramProfile((), "empty")
+            return InstagramProfile((), "empty", user_id)
         raise InstagramResponseError("unverified_empty_timeline")
 
     def profile_api(self, payload: dict[str, object]) -> InstagramProfile:

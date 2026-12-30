@@ -56,6 +56,10 @@ _SAFE_REASONS = {
     "tiktok_profile_unavailable": (
         "TikTok did not return this profile. It may be private, renamed or deleted."
     ),
+    "username_reassigned": (
+        "This username now belongs to a different Instagram profile. "
+        "To follow it, delete this feed and subscribe again."
+    ),
     "upstream_error": "The stories service reported an error.",
     "upstream_error_page": "The source returned an error page.",
     "upstream_http_error": "The source returned an error page.",

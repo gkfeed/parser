@@ -1,5 +1,5 @@
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import override
 from urllib.parse import urlparse
 
@@ -11,10 +11,15 @@ from app.extensions.parsers.hash import ItemsHashExtension
 from app.extensions.parsers.http import HttpParserExtension
 from app.extensions.parsers.result_size import ResultSizeExtension
 from app.serializers.feed import Item
+from app.serializers.feed_renamed import build_feed_renamed_item
 from app.services.hash import HashService
 from app.services.http import HttpRequestError
 from app.services.image import EmbeddedImage, ImageResponseError, ImageService
-from app.services.instagram import InstagramService
+from app.services.instagram import (
+    InstagramAnchor,
+    InstagramProfileRenamed,
+    InstagramService,
+)
 from app.utils.datetime import constant_datetime
 
 logger = structlog.get_logger(__name__)
@@ -25,6 +30,7 @@ class InstagramFeed(ItemsHashExtension, HttpParserExtension, ResultSizeExtension
     worker_kind = WorkerKind.HTTP
     empty_result_delay = timedelta(minutes=5)
     success_result_delay = timedelta(weeks=1)
+    _renamed_retry_delay = timedelta(days=1)
     # At most 30 images are embedded, so base64 stays near 40 MiB before JSON.
     _max_image_bytes = 1024 * 1024
 
@@ -36,7 +42,15 @@ class InstagramFeed(ItemsHashExtension, HttpParserExtension, ResultSizeExtension
         return HashService.hash_str(item.text)
 
     async def _parse_items(self) -> list[Item]:
-        media = await InstagramService(self._user_name, self.cache).get_media()
+        known_anchors = [InstagramAnchor.from_marker(m) for m in self.feed.markers]
+        service = InstagramService(self._user_name, self.cache, known_anchors)
+        try:
+            media = await service.get_media()
+        except InstagramProfileRenamed as exc:
+            self.retry_at = datetime.now(UTC) + self._renamed_retry_delay
+            new_url = f"https://www.instagram.com/{exc.username}"
+            return [build_feed_renamed_item(self._user_name, exc.username, new_url)]
+        self.markers = [anchor.marker for anchor in service.anchors]
         items: list[Item] = []
         for media_item in media:
             item = await self._create_image_item(media_item.url, media_item.post_url)

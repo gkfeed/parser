@@ -20,6 +20,7 @@ from app.services.broker import (
 )
 from app.services.cache.storage.memory import MemoryStorage
 from app.services.cache.temporary import InvalidCache, TemporaryCacheService
+from app.services.instagram import InstagramAnchor
 from app.services.youtube.search import is_youtube_search_url
 
 logger = structlog.get_logger(__name__)
@@ -44,6 +45,10 @@ class ItemsRepositoryProtocol(Protocol):
         *,
         seed_at: datetime | None = None,
     ) -> list[Item]: ...
+
+    async def get_markers(self, feed: Feed, prefix: str) -> list[str]: ...
+
+    async def add_markers(self, feed: Feed, markers: list[str]) -> None: ...
 
 
 class Dispatcher:
@@ -93,6 +98,12 @@ class Dispatcher:
         if not parser_cls:
             return
 
+        if feed.type == ParserId.INST:
+            markers = await self.items_repository.get_markers(
+                feed, InstagramAnchor.prefix
+            )
+            feed = feed.model_copy(update={"markers": markers})
+
         started_at = datetime.now(UTC)
         try:
             result = await self._request_items_from_broker(feed)
@@ -141,6 +152,9 @@ class Dispatcher:
             )
         elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
+
+        if result.markers:
+            await self.items_repository.add_markers(feed, result.markers)
 
         empty_limit = parser_cls.empty_results_before_error_item
         if empty_limit is not None:

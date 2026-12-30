@@ -18,6 +18,7 @@ class BaseFeed:
     def __init__(self, feed: Feed) -> None:
         self.feed = feed
         self.retry_at: datetime | None = None
+        self.markers: list[str] = []
 
     @property
     @final
