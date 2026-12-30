@@ -301,15 +301,14 @@ class VkFeed(
     @override
     async def _get_post_link(self, post: Tag) -> str:
         post_id = post.get("data-post-id")
-        if not isinstance(post_id, str):
-            element_id = post.get("id")
-            if isinstance(element_id, str) and element_id.startswith("wpt"):
-                post_id = element_id[3:]
+        if isinstance(post_id, str):
+            # VK owner IDs are negative for communities, positive for personal pages.
+            return f"https://vk.com/wall{post_id}"
 
-        if not isinstance(post_id, str):
-            raise ValueError(  # noqa: TRY004 - malformed page data is a value error
-                "Post ID is not a string"
-            )
+        element_id = post.get("id")
+        if not isinstance(element_id, str) or not element_id.startswith("wpt"):
+            raise ValueError("Post ID is not a string")
 
-        clean_id = post_id if post_id.startswith("-") else f"-{post_id}"
+        legacy_id = element_id[3:]
+        clean_id = legacy_id if legacy_id.startswith("-") else f"-{legacy_id}"
         return f"https://vk.com/wall{clean_id}"
