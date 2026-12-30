@@ -3,19 +3,36 @@ from typing import override
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
+from selenium.common.exceptions import TimeoutException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.remote.webdriver import WebDriver
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
 
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemIdentityHashExtension
-from app.extensions.parsers.http import HttpParserExtension
 from app.extensions.parsers.post_to_items import PostToItemsMixin
+from app.extensions.parsers.selenium import SeleniumParserExtension
 from app.utils.html import require_tag, required_attr, required_text
 
 
-class LiveballFeed(PostToItemsMixin, ItemIdentityHashExtension, HttpParserExtension):
+class LiveballFeed(PostToItemsMixin, ItemIdentityHashExtension, SeleniumParserExtension):
     empty_result_delay = timedelta(hours=1)
     success_result_delay = timedelta(hours=1)
+    _http_response_storage_time = timedelta(minutes=5)
+    _page_load_timeout_seconds = 15
     _base_url = "https://liveball.sx"
     _source_url = "https://liveball.sx/"
+
+    @override
+    def make_actions(self, driver: WebDriver) -> None:
+        # Liveball sets a cookie in JavaScript and reloads before showing matches.
+        try:
+            WebDriverWait(driver, 10).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, "a.home-hero"))
+            )
+        except TimeoutException as exc:
+            raise FeedUnavailable(self.feed.url, "missing_content") from exc
 
     @override
     def _validate_html(self, url: str, html: bytes) -> None:
