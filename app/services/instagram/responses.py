@@ -61,6 +61,7 @@ class InstagramResponseAdapter:
             invalid_json_scripts=invalid_json_scripts,
             description_present=soup.find("meta", {"property": "og:description"})
             is not None,
+            description_names_profile=self._profile_description(soup) is not None,
             **self._crawler_root_details(objects),
         )
         page_state = self._crawler_page_state(soup, self.details)
@@ -127,7 +128,7 @@ class InstagramResponseAdapter:
         # profile JSON. Only use metadata that names the requested account.
         return self._classify_profile(user, timeline, self._metadata_count(soup))
 
-    def _metadata_count(self, soup: BeautifulSoup) -> int | None:
+    def _profile_description(self, soup: BeautifulSoup) -> str | None:
         description = soup.find("meta", {"property": "og:description"})
         if not isinstance(description, Tag):
             return None
@@ -135,6 +136,12 @@ class InstagramResponseAdapter:
         if not isinstance(content, str) or not re.search(
             rf"\(@{re.escape(self._username)}\)", content, re.IGNORECASE
         ):
+            return None
+        return content
+
+    def _metadata_count(self, soup: BeautifulSoup) -> int | None:
+        content = self._profile_description(soup)
+        if content is None:
             return None
         match = re.search(r"(?:^|, )([0-9,]+) Posts\b", content)
         if match is None:
