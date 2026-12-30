@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from aiohttp import web
+from aiohttp import WSMsgType, web
 from structlog.testing import capture_logs
 
 from app.extensions.parsers.exceptions import FeedUnavailable
@@ -63,6 +63,8 @@ class LocalInstagram:
     base_url: str = ""
     responses: dict = field(default_factory=dict)
     requests: Counter = field(default_factory=Counter)
+    socket_events: list[list[object]] = field(default_factory=list)
+    viewer_payload: dict | None = None
     service: InstagramService = field(
         default_factory=lambda: InstagramService(
             "example", TemporaryCacheService[bytes](MemoryStorage())
@@ -77,8 +79,32 @@ class LocalInstagram:
 async def instagram_server(monkeypatch):
     local = LocalInstagram()
 
+    async def handle_socket(request):
+        websocket = web.WebSocketResponse()
+        await websocket.prepare(request)
+        await websocket.send_str(
+            '0{"sid":"local-socket","upgrades":[],"pingInterval":25000,"pingTimeout":20000}'
+        )
+        async for message in websocket:
+            if message.type != WSMsgType.TEXT:
+                continue
+            if message.data == "40":
+                await websocket.send_str('40{"sid":"local-client"}')
+                continue
+            if not message.data.startswith("42"):
+                continue
+            event = json.loads(message.data[2:])
+            local.socket_events.append(event)
+            if event[0] == "search" and local.viewer_payload is not None:
+                await websocket.send_str(
+                    "42" + json.dumps(["searchResult", {"data": local.viewer_payload}])
+                )
+        return websocket
+
     async def handle(request):
         local.requests[request.path] += 1
+        if request.path == "/socket.io/":
+            return await handle_socket(request)
         status, body, headers = local.responses.get(
             request.path, (503, "unavailable", {})
         )
@@ -95,6 +121,10 @@ async def instagram_server(monkeypatch):
     local.base_url = f"http://127.0.0.1:{runner.addresses[0][1]}"
     # Redirect only the remote boundary. HTTP, adapters and cooldown storage are real.
     monkeypatch.setattr(InstagramService, "_base_url", local.base_url)
+    monkeypatch.setattr(InstagramService, "_viewer_base_url", local.base_url)
+    monkeypatch.setattr(
+        InstagramService, "_viewer_media_url", f"{local.base_url}/img.php"
+    )
     try:
         yield local
     finally:
