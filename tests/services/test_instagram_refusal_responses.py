@@ -2,7 +2,6 @@
 
 import json
 from datetime import timedelta
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from structlog.testing import capture_logs
@@ -13,10 +12,12 @@ from app.services.cache.temporary import TemporaryCacheService
 from app.services.instagram import InstagramMedia, InstagramService
 from tests.services.test_instagram_responses import (
     API,
+    CONNECT,
     CRAWLER,
     FEED,
     IMAGE,
     POST,
+    SOCKET,
     USER,
     api_profile,
 )
@@ -27,14 +28,6 @@ from tests.services.test_instagram_responses import (
 instagram_server = _instagram_server
 pytestmark = pytest.mark.integration
 SECRET = "sensitive-response-value"
-CONNECT = "/connect/"
-SOCKET = "/socket.io/"
-
-
-def media_proxy_token(url):
-    parsed = urlsplit(url)
-    assert parsed.path == "/img.php"
-    return parse_qs(parsed.query)["url"][0]
 
 
 def crawler_page(component, props=None, markup="", objects=()):
@@ -165,7 +158,8 @@ async def test_active_cooldown_skips_only_affected_source(instagram_server):
     assert local.requests[FEED] == 1
 
 
-async def test_gated_existing_profile_is_reported_as_restricted(instagram_server):
+@pytest.fixture
+def gated_profile(instagram_server):
     local = instagram_server
     description = "2M Followers, 289 Following, 156 Posts - Example (&#064;example)"
     local.respond(
@@ -175,10 +169,15 @@ async def test_gated_existing_profile_is_reported_as_restricted(instagram_server
             markup=f'<meta property="og:description" content="{description}">',
         ),
     )
+    return local
 
-    with pytest.raises(FeedUnavailable) as raised:
+
+async def test_gated_existing_profile_is_reported_as_restricted(gated_profile):
+    local = gated_profile
+    with capture_logs() as logs, pytest.raises(FeedUnavailable) as raised:
         await local.service.get_media()
 
+    assert any(log.get("viewer_outcome") == "http_error" for log in logs)
     assert raised.value.reason == "restricted_profile"
     assert raised.value.retry_at is not None
     assert local.requests[API] == local.requests[FEED] == 1
@@ -200,96 +199,55 @@ async def test_gated_existing_profile_still_falls_back_to_valid_api(instagram_se
     assert media == [InstagramMedia(IMAGE, f"{local.base_url}/p/Ab_1/")]
 
 
-async def test_viewer_fallback_returns_restricted_profile_posts(instagram_server):
-    local = instagram_server
-    description = "2M Followers, 289 Following, 156 Posts - Example (&#064;example)"
-    local.respond(
-        CRAWLER,
-        crawler_page(
-            "PolarisLoggedOutMobileGatedBlockRoot.react",
-            markup=f'<meta property="og:description" content="{description}">',
-        ),
-    )
-    local.respond(CONNECT, {"token": SECRET})
-    local.viewer_payload = {
+def viewer_profile(edges, **user_fields):
+    return {
         "status": "success",
-        "code": 200,
         "username": "example",
-        "serverType": "posts",
-        "user": {
-            "username": "example",
-            "id": 123,
-            "is_private": False,
-            "edges_count": 2,
-            "edges": [
-                {
-                    "id": "2",
-                    "display_url": "encoded/img+1==",
-                    "thumbnail_src": "ignored",
-                    "is_video": True,
-                },
-                {
-                    "id": "Ab_1",
-                    "display_url": "",
-                    "thumbnail_src": "encoded/thumb",
-                },
-            ],
-        },
+        "user": {**USER, "edges": edges, "edges_count": len(edges), **user_fields},
     }
+
+
+async def test_viewer_fallback_returns_restricted_profile_posts(gated_profile):
+    local = gated_profile
+    posts = [
+        {"id": "2", "display_url": "img+1==", "thumbnail_src": "ignored", "is_video": True},
+        {"id": "Ab_1", "display_url": "", "thumbnail_src": "encoded/thumb"},
+    ]
+    local.respond(CONNECT, {"token": SECRET})
+    local.respond(SOCKET, viewer_profile(posts))
 
     with capture_logs() as logs:
         media = await local.service.get_media()
 
-    assert [item.post_url for item in media] == [
-        f"{local.base_url}/p/C/",
-        f"{local.base_url}/p/Ab_1/",
+    base = local.base_url
+    assert media == [
+        InstagramMedia(f"{base}/img.php?url=img%2B1%3D%3D", f"{base}/p/C/"),
+        InstagramMedia(f"{base}/img.php?url=encoded%2Fthumb", f"{base}/p/Ab_1/"),
     ]
-    assert [media_proxy_token(item.url) for item in media] == [
-        "encoded/img+1==",
-        "encoded/thumb",
-    ]
-    event_name, search = local.socket_events[0]
-    assert event_name == "search"
-    assert search["username"] == "example"
-    assert search["token"] == SECRET
-    assert search["serverType"] == "posts"
-    assert isinstance(search["date"], int)
-    fetched = next(
-        log for log in logs if log.get("event") == "instagram_profile_fetched"
-    )
-    assert fetched["source"] == "viewer"
-    assert fetched["profile_state"] == "media"
+    assert local.search["username"] == "example"
+    assert local.search["token"] == SECRET
+    assert local.search["serverType"] == "posts"
+    assert isinstance(local.search["date"], int)
     assert local.requests[API] == local.requests[FEED] == 1
     assert local.requests[CONNECT] == local.requests[SOCKET] == 1
+    assert any(
+        log.get("source") == "viewer" and log.get("profile_state") == "media"
+        for log in logs
+    )
     assert SECRET not in json.dumps(logs)
 
 
 @pytest.mark.parametrize(
     "payload",
     [
-        {
-            "status": "error",
-            "code": 403,
-            "username": "example",
-            "user": {"username": "example", "is_private": True},
-        },
-        {
-            "status": "success",
-            "code": 200,
-            "username": "example",
-            "user": {
-                "username": "example",
-                "is_private": True,
-                "edges_count": 0,
-                "edges": [],
-            },
-        },
+        {"status": "error", "code": 403},
+        viewer_profile([], is_private=True),
     ],
 )
 async def test_viewer_private_profile_is_reported_as_private(instagram_server, payload):
     local = instagram_server
-    local.respond(CONNECT, {"token": "viewer-token"})
-    local.viewer_payload = payload
+    local.respond(CONNECT, {"token": SECRET})
+    local.respond(SOCKET, payload)
 
     with pytest.raises(FeedUnavailable) as raised:
         await local.service.get_media()
@@ -300,51 +258,17 @@ async def test_viewer_private_profile_is_reported_as_private(instagram_server, p
 @pytest.mark.parametrize(
     ("payload", "reason"),
     [
-        (
-            {
-                "status": "success",
-                "code": 200,
-                "username": "example",
-                "user": {
-                    "username": "example",
-                    "is_private": False,
-                    "edges_count": 2,
-                    "edges": [],
-                },
-            },
-            "unverified_empty_timeline",
-        ),
-        (
-            {
-                "status": "success",
-                "code": 200,
-                "username": "another",
-                "user": {"username": "example", "is_private": False},
-            },
-            "profile_mismatch",
-        ),
-        (
-            {
-                "status": "success",
-                "code": 201,
-                "username": "example",
-                "user": {
-                    "username": "example",
-                    "is_private": False,
-                    "edges_count": 1,
-                    "edges": [{"id": "Ab_1", "display_url": ""}],
-                },
-            },
-            "invalid_media_url",
-        ),
+        (viewer_profile([], edges_count=2), "unverified_empty_timeline"),
+        ({**viewer_profile([]), "username": "another"}, "profile_mismatch"),
+        (viewer_profile([{"id": "Ab_1", "display_url": ""}]), "invalid_media_url"),
     ],
 )
 async def test_malformed_viewer_payload_cannot_succeed(
     instagram_server, payload, reason
 ):
     local = instagram_server
-    local.respond(CONNECT, {"token": "viewer-token"})
-    local.viewer_payload = payload
+    local.respond(CONNECT, {"token": SECRET})
+    local.respond(SOCKET, payload)
 
     with capture_logs() as logs, pytest.raises(FeedUnavailable) as raised:
         await local.service.get_media()
@@ -353,24 +277,3 @@ async def test_malformed_viewer_payload_cannot_succeed(
     assert any(
         log.get("source") == "viewer" and log.get("reason") == reason for log in logs
     )
-
-
-async def test_viewer_failure_preserves_restricted_profile_reason(instagram_server):
-    local = instagram_server
-    description = "2M Followers, 289 Following, 156 Posts - Example (&#064;example)"
-    local.respond(
-        CRAWLER,
-        crawler_page(
-            "PolarisLoggedOutMobileGatedBlockRoot.react",
-            markup=f'<meta property="og:description" content="{description}">',
-        ),
-    )
-
-    with capture_logs() as logs, pytest.raises(FeedUnavailable) as raised:
-        await local.service.get_media()
-
-    assert raised.value.reason == "restricted_profile"
-    summary = next(
-        log for log in logs if log.get("event") == "instagram_profile_unavailable"
-    )
-    assert summary["viewer_outcome"] == "http_error"
