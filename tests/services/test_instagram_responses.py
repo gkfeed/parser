@@ -63,6 +63,7 @@ class LocalInstagram:
     base_url: str = ""
     responses: dict = field(default_factory=dict)
     requests: Counter = field(default_factory=Counter)
+    request_headers: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     service: InstagramService = field(
         default_factory=lambda: InstagramService(
             "example", TemporaryCacheService[bytes](MemoryStorage())
@@ -79,9 +80,13 @@ async def instagram_server(monkeypatch):
 
     async def handle(request):
         local.requests[request.path] += 1
-        status, body, headers = local.responses.get(
-            request.path, (503, "unavailable", {})
+        local.request_headers.setdefault(request.path, []).append(
+            {key.lower(): value for key, value in request.headers.items()}
         )
+        response = local.responses.get(request.path, (503, "unavailable", {}))
+        if callable(response):
+            response = response(request)
+        status, body, headers = response
         if isinstance(body, (dict, list)):
             return web.json_response(body, status=status, headers=headers)
         return web.Response(text=body, status=status, headers=headers)

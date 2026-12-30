@@ -13,5 +13,6 @@ try:
     SELENIUM_DOCKER_URL = os.environ.get("SELENIUM_DOCKER_URL", "http://10.5.0.5:4444")
     GKUPLOAD_URL = os.environ.get("GKUPLOAD_URL", "")
     UPLOADS_JWT_SECRET = os.environ.get("UPLOADS_JWT_SECRET", "")
+    INSTAGRAM_SESSION_COOKIE = os.environ.get("INSTAGRAM_SESSION_COOKIE", "")
 except (ValueError, KeyError):
     raise ValueError("Missing configuration")

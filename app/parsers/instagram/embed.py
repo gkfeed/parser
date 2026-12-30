@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 import structlog
 
+from app.configs.env import INSTAGRAM_SESSION_COOKIE
 from app.core.worker_kind import WorkerKind
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemsHashExtension
@@ -36,7 +37,11 @@ class InstagramFeed(ItemsHashExtension, HttpParserExtension, ResultSizeExtension
         return HashService.hash_str(item.text)
 
     async def _parse_items(self) -> list[Item]:
-        media = await InstagramService(self._user_name, self.cache).get_media()
+        media = await InstagramService(
+            self._user_name,
+            self.cache,
+            session_cookie=INSTAGRAM_SESSION_COOKIE,
+        ).get_media()
         items: list[Item] = []
         for media_item in media:
             item = await self._create_image_item(media_item.url, media_item.post_url)

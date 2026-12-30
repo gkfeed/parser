@@ -65,11 +65,15 @@ class InstagramResponseAdapter:
         )
         page_state = self._crawler_page_state(soup, self.details)
         self.details["page_state"] = page_state
+        timeline_keys = (
+            "polaris_timeline_connection",
+            "polaris_ordered_timeline_connection",
+        )
         timeline_ids = {
             str(value["id"])
             for value in objects
             if value.get("id") is not None
-            and isinstance(value.get("polaris_timeline_connection"), dict)
+            and any(isinstance(value.get(key), dict) for key in timeline_keys)
         }
         matching = [value for value in objects if self._matches_username(value)]
         users = [
@@ -89,7 +93,7 @@ class InstagramResponseAdapter:
                 isinstance(value.get("is_private"), bool) for value in matching
             ),
             timeline_objects=sum(
-                isinstance(value.get("polaris_timeline_connection"), dict)
+                any(isinstance(value.get(key), dict) for key in timeline_keys)
                 for value in objects
             ),
         )
@@ -111,10 +115,10 @@ class InstagramResponseAdapter:
 
         user_ids = {str(user[key]) for key in ("id", "pk") if user.get(key) is not None}
         timelines = [
-            value["polaris_timeline_connection"]
+            value[key]
             for value in objects
-            if str(value.get("id")) in user_ids
-            and isinstance(value.get("polaris_timeline_connection"), dict)
+            for key in timeline_keys
+            if str(value.get("id")) in user_ids and isinstance(value.get(key), dict)
         ]
         timeline = max(
             timelines,
@@ -161,6 +165,7 @@ class InstagramResponseAdapter:
                 in (
                     "PolarisErrorRoot.react",
                     "PolarisProfilePostsLoggedOutTabGridRoot.react",
+                    "PolarisProfilePostsTabRoot.react",
                     "PolarisLoggedOutMobileProfileRoot.react",
                     "PolarisLoggedOutMobileGatedBlockRoot.react",
                 )
@@ -199,6 +204,7 @@ class InstagramResponseAdapter:
             return "error_page"
         if component in (
             "PolarisProfilePostsLoggedOutTabGridRoot.react",
+            "PolarisProfilePostsTabRoot.react",
             "PolarisLoggedOutMobileProfileRoot.react",
         ):
             return "profile_page"

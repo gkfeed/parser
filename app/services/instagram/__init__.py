@@ -47,9 +47,17 @@ class InstagramService:
         "Accept-Language": "en-US,en;q=0.9",
     }
 
-    def __init__(self, username: str, cache: TemporaryCacheService[bytes]) -> None:
+    def __init__(
+        self,
+        username: str,
+        cache: TemporaryCacheService[bytes],
+        session_cookie: str = "",
+    ) -> None:
         self._username = username
         self._cache = cache
+        self._session_cookie = session_cookie.strip()
+        if any(character in self._session_cookie for character in "\r\n"):
+            raise ValueError("Instagram session cookie must not contain line breaks")
         self._retry_times: list[datetime] = []
         self._logger = logger.bind(username=username)
         self._source_details: dict[str, dict[str, object]] = {}
@@ -62,6 +70,7 @@ class InstagramService:
         started = monotonic()
         for source, fetch in (
             ("crawler", self._get_crawler_profile),
+            ("session-page", self._get_session_page_profile),
             ("profile-api", self._get_api_profile),
             ("profile-feed", self._get_feed_profile),
         ):
@@ -93,6 +102,7 @@ class InstagramService:
         self._logger.warning(
             "instagram_profile_unavailable",
             crawler_outcome=self._source_outcomes.get("crawler"),
+            session_page_outcome=self._source_outcomes.get("session-page"),
             profile_api_outcome=self._source_outcomes.get("profile-api"),
             profile_feed_outcome=self._source_outcomes.get("profile-feed"),
             retry_at=retry_at.isoformat() if retry_at else None,
@@ -179,11 +189,36 @@ class InstagramService:
             "crawler", lambda adapter: adapter.crawler(response.content)
         )
 
+    async def _get_session_page_profile(self) -> InstagramProfile | None:
+        if not self._session_cookie:
+            return None
+        headers = {
+            **self._headers,
+            "Accept": "text/html",
+            "Cookie": self._session_cookie,
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "none",
+        }
+        response = await self._get_response(
+            f"{self._base_url}/{self._username}/", headers, "session-page"
+        )
+        if response is None:
+            return None
+        if not 200 <= response.status < 300:
+            self._log_failure("session-page", "http_error")
+            return None
+        return self._adapt_profile(
+            "session-page", lambda adapter: adapter.crawler(response.content)
+        )
+
     async def _get_api_profile(self) -> InstagramProfile | None:
         url = (
             f"{self._base_url}/api/v1/users/web_profile_info/?username={self._username}"
         )
-        headers = {**self._headers, "X-IG-App-ID": self._app_id}
+        headers = self._api_headers(
+            {**self._headers, "X-IG-App-ID": self._app_id}
+        )
         profile = await self._get_api_json(url, headers, "profile-api")
         if profile is None:
             return None
@@ -196,18 +231,35 @@ class InstagramService:
             f"{self._base_url}/api/v1/feed/user/{self._username}/username/"
             f"?count={self._profile_feed_count}"
         )
-        headers = {
-            **self._headers,
-            "X-IG-App-ID": self._app_id,
-            "X-ASBD-ID": "198387",
-            "Referer": f"{self._base_url}/{self._username}/",
-        }
+        headers = self._api_headers(
+            {
+                **self._headers,
+                "X-IG-App-ID": self._app_id,
+                "X-ASBD-ID": "198387",
+            }
+        )
         profile = await self._get_api_json(url, headers, "profile-feed")
         if profile is None:
             return None
         return self._adapt_profile(
             "profile-feed", lambda adapter: adapter.profile_feed(profile)
         )
+
+    def _api_headers(self, headers: dict[str, str]) -> dict[str, str]:
+        api_headers = {
+            **headers,
+            "Referer": f"{self._base_url}/{self._username}/",
+            "Sec-Fetch-Dest": "empty",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Site": "same-origin",
+        }
+        if self._session_cookie:
+            api_headers["Cookie"] = self._session_cookie
+        return api_headers
+
+    def _api_cache_key(self, source: str, reason: str) -> str:
+        scope = "session:" if self._session_cookie else ""
+        return f"instagram:{source}:{scope}{reason}"
 
     async def _get_api_json(
         self, url: str, headers: dict[str, str], source: str
@@ -217,7 +269,7 @@ class InstagramService:
             ("rate-limited", "rate_limit_cooldown_state"),
             ("authentication-required", "authentication_cooldown_state"),
         ):
-            key = f"instagram:{source}:{reason}"
+            key = self._api_cache_key(source, reason)
             retry_at = self._cache.get_expiry(key)
             if retry_at is None:
                 details[field] = "missing"
@@ -273,13 +325,15 @@ class InstagramService:
             self._log_failure(source, "invalid_response")
             return None
         self._cache.set_with_expiry(
-            f"instagram:{source}:rate-limited:backoff", b"0", timedelta()
+            f"{self._api_cache_key(source, 'rate-limited')}:backoff",
+            b"0",
+            timedelta(),
         )
         return profile
 
     def _pause_api(self, source: str, status: int, retry_after: str | None) -> None:
         reason = "authentication-required" if status == 401 else "rate-limited"
-        key = f"instagram:{source}:{reason}"
+        key = self._api_cache_key(source, reason)
         cooldown = timedelta(hours=1)
         cooldown_basis = "default"
         if status == 429:
