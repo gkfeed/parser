@@ -115,12 +115,18 @@ public gkupload origin and `UPLOADS_JWT_SECRET` to its service signing secret in
 the parser's environment. New gkupload links expire after 48 hours. The parser
 falls back to Catbox and Litterbox if gkupload cannot handle a file.
 
+## Parser markers
+
+A parser can remember short strings between polls. It sets `self.markers`, and the
+dispatcher saves them in `item_hash` with the `marker:` prefix. The next poll gets
+the 12 newest ones in `self.feed.markers`. This works the same way for every parser.
+
 ## Renamed Instagram profiles
 
 Instagram does not say what a missing profile is called now, but a post always
 shows its author's current username. After each successful poll of an `inst` feed
 the parser saves the permanent profile ID and the post shortcodes in `item_hash`
-as `instagram-post:<profile ID>:<shortcode>`.
+as `marker:instagram-post:<profile ID>:<shortcode>`.
 
 If the profile disappears, or its username now belongs to another account, the
 parser opens up to three saved posts. When the author ID matches and the username
