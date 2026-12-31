@@ -24,14 +24,16 @@ certifi==2025.7.14
     #   curl-cffi
     #   requests
     #   selenium
-cffi==2.1.1 ; (implementation_name == 'cpython' and os_name != 'nt') or (implementation_name != 'pypy' and os_name == 'nt')
+cffi==2.1.1
     # via
     #   curl-cffi
     #   trio
 charset-normalizer==3.4.2
     # via requests
-curl-cffi==0.16.3 ; implementation_name == 'cpython'
-    # via yt-dlp
+curl-cffi==0.16.3
+    # via
+    #   parser
+    #   yt-dlp
 frozenlist==1.7.0
     # via
     #   aiohttp
@@ -63,7 +65,7 @@ propcache==0.3.2
     # via
     #   aiohttp
     #   yarl
-pycparser==2.22 ; (implementation_name != 'PyPy' and implementation_name != 'pypy' and os_name == 'nt') or (implementation_name == 'cpython' and os_name != 'nt')
+pycparser==2.22 ; implementation_name != 'PyPy'
     # via cffi
 pydantic==2.11.7
     # via parser
