@@ -1,9 +1,12 @@
+import re
 from datetime import datetime, timedelta
 from functools import cached_property
+from html import escape
 from typing import ClassVar, override
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
+from bs4.element import PageElement, PreformattedString
 
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemLinkHashExtension
@@ -12,6 +15,10 @@ from app.extensions.parsers.post_to_items import PostToItemsMixin
 from app.services.redlib import InvalidRedlibPage, RedlibClient
 from app.utils.datetime import parse_datetime
 from app.utils.html import require_tag, required_attr, required_text
+
+_HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_CONTAINER_TAGS = {"blockquote", "div", "figure", "li", "ol", "table", "ul"}
+_BLOCK_TAGS = _HEADING_TAGS | _CONTAINER_TAGS | {"br", "hr", "p"}
 
 
 class RedditFeed(PostToItemsMixin, ItemLinkHashExtension, HttpParserExtension):
@@ -75,21 +82,31 @@ class RedditFeed(PostToItemsMixin, ItemLinkHashExtension, HttpParserExtension):
     @override
     async def _get_post_text(self, post: Tag) -> str:
         body = post.find(class_="post_body")
-        text = (
-            "".join(
-                paragraph.text
-                for paragraph in body.find_all("p")
-                if isinstance(paragraph, Tag)
-            )
-            if isinstance(body, Tag)
-            else ""
-        )
+        text = self._render_html(body) if isinstance(body, Tag) else ""
+        text = re.sub(r"(\s*<br/>\s*)+", "<br/>", text).strip()
+        text = text.removeprefix("<br/>").removesuffix("<br/>")
 
         if not text:
-            text = await self._get_post_title(post)
+            text = escape(await self._get_post_title(post))
 
-        subreddit_name = self.feed.url.rpartition("/")[2]
+        subreddit_name = self.feed.url.rstrip("/").rpartition("/")[2]
         return text + "<br/><br/>r/" + subreddit_name
+
+    @classmethod
+    def _render_html(cls, node: PageElement) -> str:
+        """Render escaped text with <br/> around blocks, keeping only <pre> tags."""
+        if isinstance(node, PreformattedString):  # comments such as <!-- SC_OFF -->
+            return ""
+        if not isinstance(node, Tag):
+            return escape(re.sub(r"\s+", " ", node.get_text()))
+        if node.name == "pre":
+            return f"<br/><pre>{escape(node.get_text())}</pre><br/>"
+        if node.name == "tr":
+            cells = node.find_all(["td", "th"], recursive=False)
+            return f"<br/>{' | '.join(map(cls._render_html, cells))}<br/>"
+
+        text = "".join(map(cls._render_html, node.children))
+        return f"<br/>{text}<br/>" if node.name in _BLOCK_TAGS else text
 
     @override
     async def _get_post_datetime(self, post: Tag) -> datetime:
