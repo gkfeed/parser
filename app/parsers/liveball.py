@@ -8,6 +8,8 @@ from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemIdentityHashExtension
 from app.extensions.parsers.http import HttpParserExtension
 from app.extensions.parsers.post_to_items import PostToItemsMixin
+from app.services.http import HttpRequestError
+from app.services.liveball import fetch_liveball_html
 from app.utils.html import require_tag, required_attr, required_text
 
 
@@ -16,6 +18,13 @@ class LiveballFeed(PostToItemsMixin, ItemIdentityHashExtension, HttpParserExtens
     success_result_delay = timedelta(hours=1)
     _base_url = "https://liveball.sx"
     _source_url = "https://liveball.sx/"
+
+    @override
+    async def _fetch_html(self, url: str) -> bytes:
+        try:
+            return await fetch_liveball_html(url)
+        except HttpRequestError as exc:
+            raise FeedUnavailable(self.feed.url, "http_request_failed") from exc
 
     @override
     def _validate_html(self, url: str, html: bytes) -> None:
