@@ -44,6 +44,7 @@ class _BaseYoutubeFeed(BaseFeed):
 
 class YoutubeFeed(ItemLinkHashExtension, _BaseYoutubeFeed):
     worker_kind = WorkerKind.LIGHT
+    success_result_delay = timedelta(hours=6)
 
     async def _parse_items(self) -> list[Item]:
         if is_youtube_search_url(self.feed.url):
@@ -54,7 +55,10 @@ class YoutubeFeed(ItemLinkHashExtension, _BaseYoutubeFeed):
 
         videos_url = self._get_target_url()
         extraction_mode = self._choose_extraction_mode(self.feed.url)
-        max_items = 5
+        is_playlist_mode = isinstance(extraction_mode, PlaylistExtractionMode)
+        # Shorts have no listed date, so older ones would get the fallback date.
+        is_shorts_tab = urlsplit(videos_url).path.rstrip("/").endswith("/shorts")
+        max_items = 5 if is_playlist_mode or is_shorts_tab else 15
 
         channel_info = await YtdlpInfoExtractor.extract_channel_videos_info(
             videos_url, extraction_mode, max_items
