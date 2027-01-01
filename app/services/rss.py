@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 from xml.parsers import expat
 
 import structlog
+from bs4 import BeautifulSoup
 
 from app.extensions.parsers.exceptions import FeedUnavailable
 from app.serializers.feed import Item
@@ -18,6 +19,8 @@ logger = structlog.get_logger(__name__)
 ContentSource = Literal["description", "encoded", "enclosure"]
 CONTENT_ENCODED = "{http://purl.org/rss/1.0/modules/content/}encoded"
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
+BLOCK_TAGS = "br, p, div, li, blockquote, pre, h1, h2, h3, h4, h5, h6, tr, figure"
+MAX_GENERATED_TITLE_LENGTH = 200
 RSS_1_NAMESPACE = "{http://purl.org/rss/1.0/}"
 RDF_ROOT = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF"
 # RFC 822 named zones have fixed offsets in RSS, independent of the host timezone.
@@ -107,6 +110,16 @@ def _description(
     return next((sources[source] for source in priority if sources[source].strip()), "")
 
 
+def _title_from_text(text: str) -> str:
+    soup = BeautifulSoup(text, "html.parser")
+    for tag in soup.select(BLOCK_TAGS):
+        tag.insert_before("\n")
+        tag.insert_after("\n")
+    lines = (line.strip() for line in soup.get_text().splitlines())
+    title = next((line for line in lines if line), "")
+    return title[:MAX_GENERATED_TITLE_LENGTH].rstrip()
+
+
 def _item_elements(root: ElementTree.Element) -> list[ElementTree.Element]:
     is_rdf = root.tag == RDF_ROOT
     if is_rdf:
@@ -137,6 +150,9 @@ def _parse_item(
         "pub_date": _text(element, "pubDate") or _text(element, DC_DATE),
         "guid": _text(element, "guid"),
     }
+    # RSS 2.0 allows items without a title. An empty one is still an error.
+    if not item["title"] and element.find("title") is None:
+        item["title"] = _title_from_text(item["description"])
     for field in ("title", "link", "pub_date"):
         if not item[field].strip():
             raise ValueError(f"RSS item {index}: missing or empty {field}")
