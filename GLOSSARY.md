@@ -35,3 +35,13 @@ _Avoid_: Service item, error item, marker
 **Marker**:
 Something a **Worker** tells the **Dispatcher** about a **Feed**, such as when to poll it again. It is never addressed to the user, and it is not handed back as **Feed Context**.
 _Avoid_: Note, flag, state
+
+### Source identity
+
+**Renamed Account**:
+The account a **Feed** follows, now found under a different name.
+_Avoid_: Moved, reassigned
+
+**Reassigned Name**:
+The name a **Feed** points to, now used by a different account. It says nothing about where the original account went: it may be a **Renamed Account** or gone.
+_Avoid_: Renamed, taken over
