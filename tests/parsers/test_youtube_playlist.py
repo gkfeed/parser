@@ -228,5 +228,5 @@ async def test_playlist_shorter_than_limit_is_returned_whole() -> None:
 async def test_channel_keeps_its_own_order(fake_youtube: type[FakeYoutube]) -> None:
     items = await _parse(_old_videos(12), CHANNEL_URL)
 
-    assert [item.text for item in items] == ["old0", "old1", "old2", "old3", "old4"]
+    assert [item.text for item in items] == [f"old{n}" for n in range(12)]
     assert fake_youtube.video_requests == 0

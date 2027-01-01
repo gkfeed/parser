@@ -37,7 +37,7 @@ class FakeYoutubeDL:
                 "url": f"{url}/video/{number}",
                 "timestamp": 1_700_000_000 + number,
             }
-            for number in range(12)
+            for number in range(15)
         ]
         return {"channel": "Test channel", "entries": entries}
 
@@ -50,21 +50,22 @@ def fake_youtube_dl(monkeypatch) -> Generator[type[FakeYoutubeDL], None, None]:
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "limit"),
     [
-        "https://www.youtube.test/@channel/videos",
-        "https://www.youtube.test/playlist?list=123",
+        ("https://www.youtube.test/@channel/videos", 15),
+        ("https://www.youtube.test/playlist?list=123", 5),
+        ("https://www.youtube.test/@channel/shorts/?view=0", 5),
     ],
 )
 async def test_youtube_limits_channel_and_playlist_results(
-    url: str, fake_youtube_dl: type[FakeYoutubeDL]
+    url: str, limit: int, fake_youtube_dl: type[FakeYoutubeDL]
 ) -> None:
     feed = Feed(id=1, title="YouTube", type="yt", url=url)
 
     items = await YoutubeFeed(feed).items
 
-    assert len(items) == 5
-    assert fake_youtube_dl.calls[0]["options"]["playlist_items"] == "1-5"
+    assert len(items) == limit
+    assert fake_youtube_dl.calls[0]["options"]["playlist_items"] == f"1-{limit}"
 
 
 async def test_tiktok_limits_channel_extraction(
