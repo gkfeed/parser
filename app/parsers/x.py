@@ -1,58 +1,86 @@
-from datetime import datetime
+import re
+from datetime import timedelta
 from typing import override
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 from bs4 import BeautifulSoup, Tag
 
-from app.extensions.parsers.hash import ItemIdentityHashExtension
-from app.extensions.parsers.http import HttpParserExtension
-from app.extensions.parsers.post_to_items import PostToItemsMixin
+from app.extensions.parsers.exceptions import FeedUnavailable
+from app.parsers.web import WebFeed
+from app.serializers.feed import Item
+from app.services.rss import RSSParser
 from app.utils.datetime import parse_datetime
-from app.utils.html import require_tag, required_attr, required_text
+from app.utils.html import require_tag, required_text
 
 
-class XFeed(PostToItemsMixin, ItemIdentityHashExtension, HttpParserExtension):
-    _base_url = "https://nitter.esmailelbob.xyz/"
-    _x_url = "https://x.com"
+class XFeed(WebFeed):
+    success_result_delay = timedelta(minutes=15)
+    empty_result_delay = success_result_delay
 
-    @override
-    def _validate_html(self, url: str, html: bytes) -> None:
-        soup = BeautifulSoup(html, "html.parser")
-        require_tag(soup.select_one(".profile-card"), "Nitter profile")
-        timeline = require_tag(soup.select_one(".timeline"), "Nitter timeline")
-        if timeline.select_one(".timeline-item") is not None:
-            return
-        empty = timeline.select_one(".timeline-none")
-        if empty and empty.get_text(" ", strip=True) == "No items found":
-            return
-        raise ValueError("Missing Nitter posts or empty timeline result")
-
-    @property
-    @override
-    async def _posts(self) -> list[Tag]:
-        soup = await self.get_soup(self.feed_url)
-        return [p for p in soup.find_all(class_="timeline-item") if isinstance(p, Tag)]
-
-    @override
-    async def _get_post_title(self, post: Tag) -> str:
-        media_body = require_tag(post.find(class_="media-body"), "X post title")
-        return required_text(media_body, "X post title")
-
-    @override
-    async def _get_post_link(self, post: Tag) -> str:
-        link_tag = require_tag(post.find("a"), "X post link")
-        return self._x_url + required_attr(link_tag, "href", "X post link")
-
-    @override
-    async def _get_post_datetime(self, post: Tag) -> datetime:
-        date_tag = post.find(class_="tweet-date")
-        if isinstance(date_tag, Tag):
-            date_str = date_tag.a.text if date_tag.a else ""
-            if date_str.strip():
-                return parse_datetime(date_str)
-        return await super()._get_post_datetime(post)
+    def _username(self) -> str:
+        url = urlsplit(self.feed.url)
+        username = url.path.removeprefix("/").removesuffix("/").lower()
+        if (
+            url.scheme not in {"http", "https"}
+            or url.netloc.lower().removeprefix("www.") not in {"x.com", "twitter.com"}
+            or not re.fullmatch(r"[a-z0-9_]{1,15}", username)
+        ):
+            raise FeedUnavailable(self.feed.url, "invalid_x_profile_url")
+        return username
 
     @property
     def feed_url(self) -> str:
-        url_parts = self.feed.url.split("/")
-        href = url_parts[-2] if self.feed.url.endswith("/") else url_parts[-1]
-        return self._base_url + href
+        return f"https://rsshub.rss.tips/twitter/user/{self._username()}"
+
+    @property
+    async def _posts(self) -> list[Tag]:
+        content = await RSSParser.fetch_bytes(self.feed_url)
+        # BeautifulSoup recovers truncated XML, which could look like an empty feed.
+        try:
+            root = ElementTree.fromstring(content)
+        except (ElementTree.ParseError, LookupError, ValueError) as exc:
+            raise FeedUnavailable(self.feed.url, "invalid_x_xml") from exc
+        profile = root.findtext("channel/link", "").rstrip("/").lower()
+        if root.tag != "rss" or profile != f"https://x.com/{self._username()}":
+            raise FeedUnavailable(self.feed.url, "invalid_x_channel")
+        return BeautifulSoup(content, "xml").select("rss > channel > item")
+
+    @override
+    async def _parse_items(self) -> list[Item]:
+        username = self._username()
+        posts: dict[str, Item] = {}
+        for post in await self._posts:
+            match = re.fullmatch(
+                rf"https://(?:x|twitter)\.com/{username}/status/([0-9]+)",
+                self._field(post, "link"),
+                re.IGNORECASE,
+            )
+            if not match:
+                raise FeedUnavailable(self.feed.url, "invalid_x_post_url")
+            post_id = match[1]
+            link = f"https://x.com/{username}/status/{post_id}"
+            title = post.find("title")
+            posts[post_id] = Item(
+                guid=post_id,
+                link=link,
+                title=(title.get_text(strip=True) if title else "") or f"@{username}",
+                date=parse_datetime(self._field(post, "pubDate")),
+                text=self._post_text(self._field(post, "description"), link),
+            )
+        return sorted(posts.values(), key=lambda post: post.date, reverse=True)[:30]
+
+    @staticmethod
+    def _field(post: Tag, name: str) -> str:
+        return required_text(require_tag(post.find(name), name), name)
+
+    @staticmethod
+    def _post_text(text: str, permalink: str) -> str:
+        soup = BeautifulSoup(text, "html.parser")
+        for video in soup.select("video:not([src]), video[src='']"):
+            link = soup.new_tag("a", href=permalink)
+            if poster := video.get("poster"):
+                link.append(soup.new_tag("img", src=str(poster)))
+            link.append("Открыть видео в X")
+            video.replace_with(link)
+        return str(soup)
