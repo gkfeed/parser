@@ -4,7 +4,6 @@ from app.core.worker_kind import WorkerKind
 from app.parsers import Parser
 
 ignored_parser_types: set[Parser] = {
-    Parser.X,
     Parser.MATRESHKA,  # The site has closed.
     *extra_ignored_parser_types,
 }
