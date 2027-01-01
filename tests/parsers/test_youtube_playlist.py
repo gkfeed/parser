@@ -35,7 +35,7 @@ class FakeYoutube:
     def __exit__(self, *args: object) -> None:
         pass
 
-    def extract_info(self, url: str, *, download: bool) -> dict[str, Any]:
+    def extract_info(self, url: str, *, download: bool) -> dict[str, Any] | None:
         if url not in (PLAYLIST_URL, CHANNEL_URL):
             video_id = re.split(r"[/=]", url)[-1]
             return self._full(
@@ -58,13 +58,18 @@ class FakeYoutube:
             **video["listed"],
         }
 
-    def _full(self, video: dict[str, Any]) -> dict[str, Any]:
+    def _full(self, video: dict[str, Any]) -> dict[str, Any] | None:
         type(self).video_requests += 1
+        if video.get("lookup") == "fails":
+            self.options["logger"].error(f"[youtube] {video['id']}: Video unavailable")
+            return None
         return {
             "id": video["id"],
             "title": video["id"],
             "webpage_url": f"https://www.youtube.com/watch?v={video['id']}",
-            "timestamp": video["published"].timestamp(),
+            "timestamp": None
+            if video.get("lookup") == "has no date"
+            else video["published"].timestamp(),
         }
 
 
@@ -175,6 +180,43 @@ async def test_short_without_listed_date_keeps_its_watch_link() -> None:
     newest = next(item for item in items if item.text == "short")
     assert newest.date == _date(2026, 12, 18)
     assert newest.link == "https://www.youtube.com/watch?v=short"
+
+
+@pytest.mark.parametrize("lookup", ["fails", "has no date"])
+@pytest.mark.parametrize("path", ["watch?v=", "shorts/"])
+async def test_failed_lookup_uses_listed_date_until_a_retry_succeeds(
+    lookup: str, path: str
+) -> None:
+    new = _video("new", _date(2026, 12, 18), url=f"https://www.youtube.com/{path}new")
+    videos = [*_old_videos(12), new]
+
+    first = await _parse([*videos[:-1], {**new, "lookup": lookup}])
+    second = await _parse(videos)
+
+    texts = {"new", "old11", "old10", "old9", "old8"}
+    assert {item.text for item in first} == texts
+    assert {item.text for item in second} == texts
+    approximate = next(item for item in first if item.text == "new")
+    exact = next(item for item in second if item.text == "new")
+    assert approximate.date == _date(2026)
+    assert exact.date == _date(2026, 12, 18)
+    assert approximate.link == exact.link == "https://www.youtube.com/watch?v=new"
+
+
+@pytest.mark.parametrize("lookup", ["fails", "has no date"])
+async def test_failed_lookup_without_listed_date_is_skipped(lookup: str) -> None:
+    short = _video("short", _date(2026, 12, 18), timestamp=None)
+
+    items = await _parse([*_old_videos(12), {**short, "lookup": lookup}])
+
+    assert {item.text for item in items} == {"old11", "old10", "old9", "old8", "old7"}
+
+
+async def test_failure_in_the_first_videos_fails_the_feed() -> None:
+    first, *rest = _old_videos(12)
+
+    with pytest.raises(ValueError, match="Video unavailable"):
+        await _parse([{**first, "lookup": "fails"}, *rest])
 
 
 async def test_playlist_shorter_than_limit_is_returned_whole() -> None:

@@ -60,25 +60,32 @@ class YoutubePlaylistService(UseTemporaryCacheServiceExtension):
 
     @classmethod
     async def _get_dated_video(cls, listed: dict[str, Any]) -> dict[str, Any] | None:
+        # Playlists list Shorts under /shorts/; items are identified by watch links.
+        url = listed["url"].replace("/shorts/", "/watch?v=")
+        listed = {**listed, "url": url}
         cache_id = f"youtube_playlist_video::{_video_key(listed)}"
         try:
             return {**listed, **cls.cache.get(cache_id)}
         except InvalidCache:
             pass
 
-        video = await YtdlpInfoExtractor.get_info(listed["url"], _VideoDateMode())
+        try:
+            video = await YtdlpInfoExtractor.get_info(url, _VideoDateMode())
+        except ValueError:
+            logger.warning(
+                "youtube_playlist_video_failed", video_url=url, exc_info=True
+            )
+            video = {}
         published_at = YoutubePublishDateService.resolve(video, {})
         if published_at is None and listed.get("timestamp") is None:
-            logger.warning("youtube_playlist_video_skipped", video_url=listed["url"])
+            logger.warning("youtube_playlist_video_skipped", video_url=url)
             return None
         if published_at is None:
-            raise ValueError(f"YouTube returned no date for {listed['url']}")
+            # Not cached, so the next parse asks for the exact date again.
+            logger.warning("youtube_playlist_video_date_approximate", video_url=url)
+            return listed
 
-        # Playlists list Shorts under /shorts/; items are identified by watch links.
-        details = {
-            "url": video.get("webpage_url") or listed["url"],
-            "timestamp": published_at.timestamp(),
-        }
+        details = {"timestamp": published_at.timestamp()}
         cls.cache.set_with_expiry(cache_id, details, cls._video_storage_time)
         return {**listed, **details}
 
