@@ -13,7 +13,7 @@ class MangaLibFeed(ItemIdentityHashExtension, HttpParserExtension):
     success_result_delay = timedelta(hours=1)
 
     _headers: ClassVar[dict[str, str]] = MangaLibClient.headers
-    _max_posts = 5
+    _max_posts = 30
 
     @override
     def _validate_html(self, url: str, html: bytes) -> None:
