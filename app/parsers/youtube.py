@@ -9,6 +9,7 @@ from app.extensions.parsers.exceptions import FeedUnavailable
 from app.extensions.parsers.hash import ItemLinkHashExtension
 from app.serializers.feed import Item
 from app.services.youtube import YoutubePublishDateService
+from app.services.youtube.playlist import YoutubePlaylistService
 from app.services.youtube.search import is_youtube_search_url, search_videos
 from app.services.ytdlp import (
     BaseExtractionMode,
@@ -63,6 +64,12 @@ class YoutubeFeed(ItemLinkHashExtension, _BaseYoutubeFeed):
         entries = channel_info["entries"]
         if not entries:
             return []
+        is_playlist = urlsplit(videos_url).path.rstrip("/") == "/playlist"
+        if is_playlist and len(entries) == max_items:
+            entries = await YoutubePlaylistService.get_newest_videos(
+                videos_url, entries, max_items
+            )
+            self._validate_channel_info({**channel_info, "entries": entries})
 
         channel_name = channel_info["channel"]
         channel_publish_dates = await self._get_channel_publish_dates(
