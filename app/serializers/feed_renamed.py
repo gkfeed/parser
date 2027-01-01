@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from app.serializers.feed import Item
+from app.serializers.feed_notice import FEED_RENAMED_FRAGMENT
 
 
 def build_feed_renamed_item(old_name: str, new_name: str, new_url: str) -> Item:
@@ -14,7 +15,7 @@ def build_feed_renamed_item(old_name: str, new_name: str, new_url: str) -> Item:
         ),
         date=now,
         # Clients recognize the fragment and take the new profile URL from the link.
-        link=f"{new_url}#feed-renamed",
+        link=new_url + FEED_RENAMED_FRAGMENT,
         # Remind once a week until the subscription is updated.
         hash=f"feed-renamed:{new_name}:{year}-{week}",
     )

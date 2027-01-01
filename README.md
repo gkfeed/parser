@@ -115,25 +115,30 @@ public gkupload origin and `UPLOADS_JWT_SECRET` to its service signing secret in
 the parser's environment. New gkupload links expire after 48 hours. The parser
 falls back to Catbox and Litterbox if gkupload cannot handle a file.
 
-## Parser markers
+## Feed context
 
-A parser can remember short strings between polls. It sets `self.markers`, and the
-dispatcher saves them in `item_hash` with the `marker:` prefix. The next poll gets
-the 12 newest ones in `self.feed.markers`. This works the same way for every parser.
+Workers keep nothing between polls. A parser that needs to know a feed's past sets
+`context_item_links` to the number of recent items it wants. The dispatcher then
+sends their distinct links in `self.feed.context.item_links`, without feed notices
+such as "not updating". The list is empty for new feeds and after the user deletes
+the items, so a parser must work without it. See the
+[decision record](docs/adr/0001-feed-context-from-items.md) and the
+[glossary](GLOSSARY.md).
 
 ## Renamed Instagram profiles
 
 Instagram does not say what a missing profile is called now, but a post always
-shows its author's current username. After each successful poll of an `inst` feed
-the parser saves the permanent profile ID and the post shortcodes in `item_hash`
-as `marker:instagram-post:<profile ID>:<shortcode>`.
+shows its author's current username. The `inst` parser gets links to 12 earlier
+posts as feed context. If the profile is unavailable, or shows none of these posts,
+the parser opens up to three of them. When at least two name the same new username
+and none names the old one, it adds an item that links to
+`https://www.instagram.com/<new>#feed-renamed` and does not add posts from whoever
+uses the old username now. Clients use this fragment to offer the replacement. The
+item can return once a week until the subscription URL changes.
 
-If the profile disappears, or its username now belongs to another account, the
-parser opens up to three saved posts. When the author ID matches and the username
-is new, it adds an item that links to `https://www.instagram.com/<new>#feed-renamed`.
-Clients use this fragment to offer the replacement. The item can return once a week
-until the subscription URL changes, and new posts wait for that change. Feeds that
-broke before their first poll with this version have no saved posts to look up.
+If the posts do not settle it, the feed works as if there were no context, and the
+posts are not opened again for a day. So posts from a new owner of the old username
+can get into the feed when the earlier posts cannot be opened.
 
 ## Steam Popular New Releases
 

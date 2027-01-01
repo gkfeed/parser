@@ -2,20 +2,19 @@ from datetime import UTC, datetime
 from itertools import batched
 
 import structlog
-from sqlalchemy import column, func, select, tuple_, values
+from sqlalchemy import column, func, or_, select, tuple_, values
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.item import Item as _Item
 from app.models.item_hash import ItemHash
 from app.serializers.feed import Feed, Item
+from app.serializers.feed_notice import FEED_NOTICE_FRAGMENTS
 
 from ._base import BaseRepository
 
 logger = structlog.get_logger(__name__)
 _BASELINE_PREFIX = "baseline:"
 _BASELINE_LOCK_NAMESPACE = 0x595453
-_MARKER_PREFIX = "marker:"
-_MARKERS_LIMIT = 12
 
 
 class ItemsRepository(BaseRepository):
@@ -28,6 +27,19 @@ class ItemsRepository(BaseRepository):
                 select(_Item).where(_Item.feed_id == feed.id)
             )
             return [self._serialize_item(i) for i in result.scalars().all()]
+
+    async def get_recent_links(self, feed: Feed, limit: int) -> list[str]:
+        """Return distinct links without feed notices, most recently saved first."""
+        is_notice = or_(*(_Item.link.endswith(f) for f in FEED_NOTICE_FRAGMENTS))
+        async with self._session_factory() as session:
+            result = await session.scalars(
+                select(_Item.link)
+                .where(_Item.feed_id == feed.id, ~is_notice)
+                .group_by(_Item.link)
+                .order_by(func.max(_Item.id).desc())
+                .limit(limit)
+            )
+            return list(result)
 
     async def add_items_to_feed(
         self,
@@ -68,34 +80,6 @@ class ItemsRepository(BaseRepository):
         )
         # Return items that passed the hash check, even if their row already exists.
         return unseen_items
-
-    async def get_markers(self, feed: Feed) -> list[str]:
-        async with self._session_factory() as session:
-            result = await session.scalars(
-                select(ItemHash.hash)
-                .where(
-                    ItemHash.feed_id == feed.id,
-                    ItemHash.hash.startswith(_MARKER_PREFIX),
-                )
-                .order_by(ItemHash.id.desc())
-                .limit(_MARKERS_LIMIT)
-            )
-            return [marker.removeprefix(_MARKER_PREFIX) for marker in result]
-
-    async def add_markers(self, feed: Feed, markers: list[str]) -> None:
-        # Row IDs keep the order, so the newest marker goes in last.
-        new_markers = dict.fromkeys(_MARKER_PREFIX + m for m in reversed(markers))
-        async with self._session_factory() as session, session.begin():
-            result = await session.scalars(
-                select(ItemHash.hash).where(
-                    ItemHash.feed_id == feed.id, ItemHash.hash.in_(list(new_markers))
-                )
-            )
-            for known in result:
-                new_markers.pop(known, None)
-            for marker in new_markers:
-                session.add(ItemHash(hash=marker, feed_id=feed.id))
-                await session.flush()
 
     @staticmethod
     async def _get_or_create_baseline(
