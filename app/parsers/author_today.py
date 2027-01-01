@@ -34,6 +34,10 @@ class AuthorTodayFeed(PostToItemsMixin, ItemIdentityHashExtension, HttpParserExt
             if isinstance(chapter, Tag)
         ]
 
+    def _is_paid_chapter(self, post: Tag) -> bool:
+        has_reader_link = post.select_one("a[href^='/reader/']") is not None
+        return not has_reader_link and post.select_one(".icon-lock") is not None
+
     def _get_chapter_anchor(self, post: Tag) -> Tag:
         return require_tag(
             post.select_one("a[href^='/reader/']"), "Author.Today chapter link"
@@ -41,11 +45,17 @@ class AuthorTodayFeed(PostToItemsMixin, ItemIdentityHashExtension, HttpParserExt
 
     @override
     async def _get_post_title(self, post: Tag) -> str:
-        chapter_link = self._get_chapter_anchor(post)
-        return required_text(chapter_link, "Author.Today chapter title", separator=" ")
+        field = "Author.Today chapter title"
+        if self._is_paid_chapter(post):
+            title = require_tag(post.select_one(":scope > span"), field)
+            return required_text(title, field, separator=" ")
+        return required_text(self._get_chapter_anchor(post), field, separator=" ")
 
     @override
     async def _get_post_link(self, post: Tag) -> str:
+        # Paid chapters have no reader link, so they point to the book page.
+        if self._is_paid_chapter(post):
+            return self.feed.url
         chapter_link = self._get_chapter_anchor(post)
         href = required_attr(chapter_link, "href", "Author.Today chapter link")
         return urljoin(self._base_url, href)
