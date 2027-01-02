@@ -14,6 +14,9 @@ from app.extensions.parsers.http import HttpParserExtension
 from app.extensions.parsers.post_to_items import PostToItemsMixin
 from app.serializers.feed import Item
 
+# A reply shows the quoted message first, with the same text class.
+_MESSAGE_TEXT = ".tgme_widget_message_text:not(.tgme_widget_message_reply *)"
+
 
 class TelegramFeed(PostToItemsMixin, ItemLinkHashExtension, HttpParserExtension):
     worker_kind = WorkerKind.LIGHT
@@ -77,7 +80,7 @@ class TelegramFeed(PostToItemsMixin, ItemLinkHashExtension, HttpParserExtension)
 
     @override
     async def _get_post_title(self, post: Tag) -> str:
-        text_tag = post.select_one(".tgme_widget_message_text")
+        text_tag = post.select_one(_MESSAGE_TEXT)
         title_soup = BeautifulSoup(str(text_tag), "html.parser") if text_tag else None
         if title_soup:
             for br in title_soup.select("br"):
@@ -88,7 +91,7 @@ class TelegramFeed(PostToItemsMixin, ItemLinkHashExtension, HttpParserExtension)
 
     @override
     async def _get_post_text(self, post: Tag) -> str:
-        text_tag = post.select_one(".tgme_widget_message_text")
+        text_tag = post.select_one(_MESSAGE_TEXT)
         body = self._safe_text(text_tag) if text_tag else ""
         images = []
         for photo in post.select(".tgme_widget_message_photo_wrap[style]"):
