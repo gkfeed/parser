@@ -10,6 +10,7 @@ class ParserId(StrEnum):
     TIKTOK = "tiktok"
     KINOGO = "kinogo"
     TWITCH = "twitch"
+    KICK = "kick"
     YUMMYANIME = "yummyanime"
     SHIKI = "shiki"
     REDDIT = "reddit"
