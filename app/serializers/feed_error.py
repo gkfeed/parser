@@ -2,6 +2,7 @@ import re
 from datetime import UTC, datetime
 
 from app.serializers.feed import Feed, Item
+from app.serializers.feed_notice import FEED_ERROR_FRAGMENT
 
 _SAFE_REASONS = {
     "authentication_required": "The source requires authentication.",
@@ -56,10 +57,6 @@ _SAFE_REASONS = {
     "tiktok_profile_unavailable": (
         "TikTok did not return this profile. It may be private, renamed or deleted."
     ),
-    "username_reassigned": (
-        "This username now belongs to a different Instagram profile. "
-        "To follow it, delete this feed and subscribe again."
-    ),
     "upstream_error": "The stories service reported an error.",
     "upstream_error_page": "The source returned an error page.",
     "upstream_http_error": "The source returned an error page.",
@@ -83,7 +80,7 @@ def build_feed_error_item(feed: Feed, reason: str) -> Item:
         text=_describe(reason),
         date=now,
         # The fragment lets clients tell this item from a publication.
-        link=f"{feed.url}#feed-error",
+        link=feed.url + FEED_ERROR_FRAGMENT,
         # At most one error item per feed a day, even after a dispatcher restart.
         hash=f"feed-error:{now.date()}",
     )

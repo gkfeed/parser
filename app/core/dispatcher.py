@@ -11,7 +11,7 @@ from app.core.parser_id import ParserId
 from app.extensions.parsers.base import BaseFeed
 from app.models.feed_parser import FeedParser
 from app.parsers import PARSERS, ParserConfig
-from app.serializers.feed import Feed, FeedResult, Item
+from app.serializers.feed import Feed, FeedContext, FeedResult, Item
 from app.serializers.feed_error import build_feed_error_item
 from app.services.broker import (
     BrokerFeedUnavailable,
@@ -45,9 +45,7 @@ class ItemsRepositoryProtocol(Protocol):
         seed_at: datetime | None = None,
     ) -> list[Item]: ...
 
-    async def get_markers(self, feed: Feed) -> list[str]: ...
-
-    async def add_markers(self, feed: Feed, markers: list[str]) -> None: ...
+    async def get_recent_links(self, feed: Feed, limit: int) -> list[str]: ...
 
 
 class Dispatcher:
@@ -97,12 +95,13 @@ class Dispatcher:
         if not parser_cls:
             return
 
-        markers = await self.items_repository.get_markers(feed)
-        feed_with_markers = feed.model_copy(update={"markers": markers})
+        if limit := getattr(parser_cls, "context_item_links", 0):
+            links = await self.items_repository.get_recent_links(feed, limit)
+            feed = feed.model_copy(update={"context": FeedContext(item_links=links)})
 
         started_at = datetime.now(UTC)
         try:
-            result = await self._request_items_from_broker(feed_with_markers)
+            result = await self._request_items_from_broker(feed)
         except BrokerNoWorker as exc:
             next_retry = datetime.now(UTC) + timedelta(minutes=1)
             await self.feed_parser_repository.upsert(feed.id, next_retry)
@@ -148,9 +147,6 @@ class Dispatcher:
             )
         elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
-
-        if result.markers:
-            await self.items_repository.add_markers(feed, result.markers)
 
         empty_limit = parser_cls.empty_results_before_error_item
         if empty_limit is not None:

@@ -15,11 +15,13 @@ class BaseFeed:
     # Set this for sources that may answer "empty" when they are failing.
     empty_results_before_error_item: ClassVar[int | None] = None
 
+    # How many links of recent items to receive in `feed.context`. They may be
+    # missing, so a parser must also work without them.
+    context_item_links: ClassVar[int] = 0
+
     def __init__(self, feed: Feed) -> None:
         self.feed = feed
         self.retry_at: datetime | None = None
-        # Facts to remember for the next polls, which get them in `feed.markers`.
-        self.markers: list[str] = []
 
     @property
     @final

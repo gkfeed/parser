@@ -6,6 +6,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from app.core.parser_id import ParserId
 
 
+class FeedContext(BaseModel):
+    """What the dispatcher tells a worker about the feed's past."""
+
+    # Distinct links of earlier items, most recently saved first.
+    item_links: list[str] = []
+
+
 class Feed(BaseModel):
     model_config = ConfigDict(validate_assignment=True)
 
@@ -13,8 +20,7 @@ class Feed(BaseModel):
     title: str
     url: str
     type: ParserId
-    # What earlier successful polls learned about the source, newest first.
-    markers: list[str] = []
+    context: FeedContext = FeedContext()
 
 
 class Item(BaseModel):
@@ -35,4 +41,3 @@ class FeedFailure(BaseModel):
 class FeedResult(BaseModel):
     items: list[Item]
     retry_at: AwareDatetime | None = None
-    markers: list[str] = []

@@ -85,7 +85,7 @@ async def _submit_result(
 ) -> None:
     original_items = items
     rejected_size: int | None = None
-    result = FeedResult(items=items, retry_at=parser.retry_at, markers=parser.markers)
+    result = FeedResult(items=items, retry_at=parser.retry_at)
     for attempt in range(_MAX_RESULT_RESIZE_ATTEMPTS + 1):
         items_json = result.model_dump_json()
         if rejected_size is not None and len(items_json) >= rejected_size:
