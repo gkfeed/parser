@@ -1,3 +1,4 @@
+import asyncio
 import re
 from datetime import timedelta
 from typing import override
@@ -17,6 +18,8 @@ from app.utils.html import require_tag, required_text
 class XFeed(WebFeed):
     success_result_delay = timedelta(minutes=15)
     empty_result_delay = success_result_delay
+    # RSSHub sometimes does not answer, and a worker runs one task at a time.
+    request_timeout = 20.0
 
     def _username(self) -> str:
         url = urlsplit(self.feed.url)
@@ -35,7 +38,11 @@ class XFeed(WebFeed):
 
     @property
     async def _posts(self) -> list[Tag]:
-        content = await RSSParser.fetch_bytes(self.feed_url)
+        try:
+            async with asyncio.timeout(self.request_timeout):
+                content = await RSSParser.fetch_bytes(self.feed_url)
+        except TimeoutError as exc:
+            raise FeedUnavailable(self.feed.url, "http_request_failed") from exc
         # BeautifulSoup recovers truncated XML, which could look like an empty feed.
         try:
             root = ElementTree.fromstring(content)
