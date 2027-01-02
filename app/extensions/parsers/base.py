@@ -18,6 +18,8 @@ class BaseFeed:
     def __init__(self, feed: Feed) -> None:
         self.feed = feed
         self.retry_at: datetime | None = None
+        # Facts to remember for the next polls, which get them in `feed.markers`.
+        self.markers: list[str] = []
 
     @property
     @final

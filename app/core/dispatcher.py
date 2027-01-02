@@ -45,6 +45,10 @@ class ItemsRepositoryProtocol(Protocol):
         seed_at: datetime | None = None,
     ) -> list[Item]: ...
 
+    async def get_markers(self, feed: Feed) -> list[str]: ...
+
+    async def add_markers(self, feed: Feed, markers: list[str]) -> None: ...
+
 
 class Dispatcher:
     _failure_backoffs = (
@@ -93,9 +97,12 @@ class Dispatcher:
         if not parser_cls:
             return
 
+        markers = await self.items_repository.get_markers(feed)
+        feed_with_markers = feed.model_copy(update={"markers": markers})
+
         started_at = datetime.now(UTC)
         try:
-            result = await self._request_items_from_broker(feed)
+            result = await self._request_items_from_broker(feed_with_markers)
         except BrokerNoWorker as exc:
             next_retry = datetime.now(UTC) + timedelta(minutes=1)
             await self.feed_parser_repository.upsert(feed.id, next_retry)
@@ -141,6 +148,9 @@ class Dispatcher:
             )
         elif items:
             items = await self.items_repository.add_items_to_feed(feed, items)
+
+        if result.markers:
+            await self.items_repository.add_markers(feed, result.markers)
 
         empty_limit = parser_cls.empty_results_before_error_item
         if empty_limit is not None:
