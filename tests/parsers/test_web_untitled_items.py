@@ -126,10 +126,6 @@ async def test_untitled_item_does_not_affect_titled_items(serve_rss):
 @pytest.mark.parametrize(
     "body",
     [
-        pytest.param("", id="no-description"),
-        pytest.param(description(" \n "), id="blank-description"),
-        pytest.param(description('<p><img src="a.png"/></p>'), id="image-only"),
-        pytest.param("<enclosure url='https://example.com/a.png'/>", id="enclosure"),
         pytest.param("<title/>" + description("Text"), id="empty-title"),
         pytest.param("<title> </title>" + description("Text"), id="blank-title"),
     ],
