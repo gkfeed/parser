@@ -16,6 +16,7 @@ from .gog import GogFreeFeed
 from .hltv import HltvFeed
 from .insolarance import InsolaranceFeed
 from .instagram import InstagramFeed
+from .kick import KickFeed
 from .kinogo import KinogoFeed
 from .liquidpedia import LiquidpediaFeed
 from .liveball import LiveballFeed
@@ -81,6 +82,7 @@ class Parser(Enum):
     TIKTOK = ParserConfig(ParserId.TIKTOK, TikTokFeed)
     KINOGO = ParserConfig(ParserId.KINOGO, KinogoFeed)
     TWITCH = ParserConfig(ParserId.TWITCH, TwitchFeed)
+    KICK = ParserConfig(ParserId.KICK, KickFeed)
     YUMMYANIME = ParserConfig(ParserId.YUMMYANIME, YummyAnimeFeed)
     SHIKI = ParserConfig(ParserId.SHIKI, ShikiFeed)
     REDDIT = ParserConfig(ParserId.REDDIT, RedditFeed)
