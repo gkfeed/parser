@@ -19,6 +19,8 @@ logger = structlog.get_logger(__name__)
 ContentSource = Literal["description", "encoded", "enclosure"]
 CONTENT_ENCODED = "{http://purl.org/rss/1.0/modules/content/}encoded"
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
+MEDIA_CONTENT = "{http://search.yahoo.com/mrss/}content"
+MEDIA_DESCRIPTION = "{http://search.yahoo.com/mrss/}description"
 BLOCK_TAGS = "br, p, div, li, blockquote, pre, h1, h2, h3, h4, h5, h6, tr, figure"
 MAX_GENERATED_TITLE_LENGTH = 200
 RSS_1_NAMESPACE = "{http://purl.org/rss/1.0/}"
@@ -110,6 +112,18 @@ def _description(
     return next((sources[source] for source in priority if sources[source].strip()), "")
 
 
+def _media_images(element: ElementTree.Element) -> str:
+    return "".join(
+        f'<img src="{escape(media.get("url", ""), quote=True)}" '
+        f'alt="{escape(_text(media, MEDIA_DESCRIPTION), quote=True)}" />'
+        for media in element.findall(MEDIA_CONTENT)
+        if media.get("url", "").strip()
+        and (
+            media.get("medium") == "image" or media.get("type", "").startswith("image/")
+        )
+    )
+
+
 def _title_from_text(text: str) -> str:
     soup = BeautifulSoup(text, "html.parser")
     for tag in soup.select(BLOCK_TAGS):
@@ -152,7 +166,8 @@ def _parse_item(
     }
     # RSS 2.0 allows items without a title. An empty one is still an error.
     if not item["title"] and element.find("title") is None:
-        item["title"] = _title_from_text(item["description"])
+        item["description"] = item["description"] or _media_images(element)
+        item["title"] = _title_from_text(item["description"]) or item["link"]
     for field in ("title", "link", "pub_date"):
         if not item[field].strip():
             raise ValueError(f"RSS item {index}: missing or empty {field}")
